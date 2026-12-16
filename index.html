@@ -88,6 +88,9 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
   header.page .sub{color:var(--muted);font-size:13px;margin-top:4px}
   header.page .stamp{color:var(--muted);font-size:12px;text-align:right}
   header.page .stamp b{color:var(--text)}
+  .page-acoes{display:flex;align-items:center;gap:16px}
+  .btn-planilha{display:inline-flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--border);color:var(--text);padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap}
+  .btn-planilha:hover{border-color:var(--accent);color:var(--accent)}
 
   section{display:none}
   section.active{display:block}
@@ -368,7 +371,10 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
         <h1 id="page-title">Visão Geral</h1>
         <div class="sub" id="page-sub">Panorama do resultado financeiro do evento</div>
       </div>
-      <div class="stamp">Diretor Financeiro<br><b>Feira de Mercado 2027</b></div>
+      <div class="page-acoes">
+        <a id="btn-planilha" class="btn-planilha" href="#" target="_blank" rel="noopener" style="display:none" title="Abrir a planilha no Google Sheets, na aba desta tela">▦ Abrir planilha <span aria-hidden="true">↗</span></a>
+        <div class="stamp">Diretor Financeiro<br><b>Feira de Mercado 2027</b></div>
+      </div>
     </header>
 
     <div id="err-container"></div>
@@ -762,9 +768,32 @@ function ativar(tab){
   el('#page-title').textContent = t; el('#page-sub').textContent = s;
   history.replaceState(null,'','#'+tab);
   window.scrollTo({top:0});
+  atualizarLinkPlanilha();
+}
+// Botão "Abrir planilha": abre a aba da planilha que corresponde à tela atual
+const ABA_DA_TELA = {config:'Parâmetros', empresas:'Vendas', fluxo:'Fluxo de Caixa', precificacao:'Editais', gastos:'Gastos', lancar:'Gastos'};
+let GIDS = {};
+function atualizarLinkPlanilha(){
+  const b = el('#btn-planilha'); if(!b) return;
+  if(!CFG.SHEET_ID || CFG.SHEET_ID.includes('COLE_AQUI')){ b.style.display = 'none'; return; }
+  const aba = ABA_DA_TELA[location.hash.slice(1)], gid = aba != null ? GIDS[aba] : undefined;
+  b.href = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(CFG.SHEET_ID) + '/edit' + (gid != null ? '#gid=' + gid : '');
+  b.title = 'Abrir a planilha no Google Sheets' + (gid != null ? ', na aba ' + aba : '');
+  b.style.display = '';
+}
+async function carregarGids(){
+  try {
+    const t = await obterToken();
+    const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(CFG.SHEET_ID)}?fields=${encodeURIComponent('sheets.properties(sheetId,title)')}`, {headers:{Authorization:'Bearer ' + t}});
+    if(!r.ok) return;
+    const j = await r.json(); GIDS = {};
+    (j.sheets || []).forEach(x => { GIDS[x.properties.title] = x.properties.sheetId; });
+    atualizarLinkPlanilha();
+  } catch(_) {}
 }
 els('nav a').forEach(a=>a.addEventListener('click', e=>{e.preventDefault();ativar(a.dataset.tab)}));
 window.addEventListener('hashchange', ()=>{ const h = location.hash.slice(1); if(h && TITLES[h]) ativar(h); });
+atualizarLinkPlanilha();
 el('#signout-btn').addEventListener('click', sair);
 el('#refresh-btn').addEventListener('click', ()=>carregarDados(true));
 
@@ -918,6 +947,7 @@ async function buscarNoSheets(){
   try { editaisCells = await fetchGvizSheet('Editais'); } catch(_) {}
   let gastosCells = null;
   try { gastosCells = await fetchGvizSheet('Gastos'); } catch(_) {}
+  carregarGids();
 
   const hoje = new Date();
 

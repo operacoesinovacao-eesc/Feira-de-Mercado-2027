@@ -151,7 +151,18 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
   .sim-pack .hdr b{font-size:14px}
   .sim-pack .hdr .meta{color:var(--muted);font-size:12px}
   .sim-pack .row{display:grid;grid-template-columns:1fr 90px;gap:10px;align-items:center;margin-top:8px}
-  .sim-pack input[type=range]{width:100%;accent-color:var(--accent)}
+  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;border:0;padding:0;margin:0;cursor:pointer;--p:0%}
+  input[type=range]:focus{outline:none}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:linear-gradient(90deg,var(--accent) 0,var(--accent2) var(--p),#26305e var(--p),#26305e 100%)}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-6px;border-radius:50%;background:#fff;border:3px solid var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.4);transition:box-shadow .15s}
+  input[type=range]:hover::-webkit-slider-thumb,input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 6px rgba(91,127,255,.22)}
+  input[type=range]::-moz-range-track{height:6px;border-radius:999px;background:#26305e}
+  input[type=range]::-moz-range-progress{height:6px;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+  input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid var(--accent)}
+  .sim-pct{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-6px 0 16px;padding:10px 12px;background:var(--panel2);border:1px solid var(--border);border-radius:10px;font-size:12.5px;color:var(--muted)}
+  .sim-pct input[type=range]{flex:1;min-width:140px}
+  .sim-pct input[type=number]{width:70px;background:var(--panel);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:6px;font-size:13px;text-align:right;font-variant-numeric:tabular-nums;font-family:inherit}
+  .sim-pct b{color:var(--text)}
   .sim-pack input[type=number]{background:var(--panel);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:6px;font-size:13px;text-align:right;width:100%;font-variant-numeric:tabular-nums}
   .sim-pack .avail{font-size:11px;color:var(--muted);margin-top:4px}
   .sim-pack .avail b{color:var(--text)}
@@ -609,6 +620,11 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
               <button data-preset="realista">Realista (60%)</button>
               <button data-preset="otimista">Otimista (85%)</button>
               <button data-preset="max">Máximo</button>
+            </div>
+            <div class="sim-pct">
+              <span>Ou escolha a <b>% das cotas vendidas</b> em cada pacote:</span>
+              <input type="range" id="sim-pct-slider" min="0" max="100" step="5" value="0" aria-label="Porcentagem das cotas vendidas">
+              <input type="number" id="sim-pct" min="0" max="100" step="1" value="0" aria-label="Porcentagem"> %
             </div>
             <div id="sim-packs"></div>
             <div class="sim-pack" style="background:var(--panel);border-style:dashed">
@@ -1618,8 +1634,8 @@ function initSimulador(){
   fSlider.max = fMax; fInput.max = fMax;
   fSlider.value = Math.round(fixosRef); fInput.value = Math.round(fixosRef);
 
-  // Cards por pacote
-  el('#sim-packs').innerHTML = pacs.map(p=>`
+  // Cards por pacote (pacotes sem cotas, como patrocínio, não entram)
+  el('#sim-packs').innerHTML = pacs.filter(p => p.cotas_totais > 0).map(p=>`
     <div class="sim-pack" data-pac="${p.nome}">
       <div class="hdr">
         <b><span class="pill ${pacClass(p.nome)}">${p.nome}</span> ${BRLc(p.preco_tabela)}</b>
@@ -1666,14 +1682,25 @@ function initSimulador(){
     marcarPreset(b.dataset.preset);
     recalc();
   }));
+  // Porcentagem livre
+  const pSl = el('#sim-pct-slider'), pNum = el('#sim-pct');
+  const usarPct = (v, de) => { v = Math.min(100, Math.max(0, Math.round(+v || 0)));
+    if(de !== pSl) pSl.value = v; if(de !== pNum) pNum.value = v;
+    aplicarFator(v / 100); const k = ({0:'zero', 30:'pessimista', 60:'realista', 85:'otimista', 100:'max'})[v] || null; marcarPreset(k); recalc(); };
+  pSl.addEventListener('input', () => usarPct(pSl.value, pSl));
+  pNum.addEventListener('input', () => usarPct(pNum.value, pNum));
 
   recalc();
 }
 
 function aplicarPreset(preset){
-  const pacs = DATA.parametros.pacotes;
   const fatores = { zero:0, pessimista:0.30, realista:0.60, otimista:0.85, max:1.0 };
   const f = fatores[preset] ?? 0;
+  const pSl = el('#sim-pct-slider'), pNum = el('#sim-pct'); if(pSl) pSl.value = f*100; if(pNum) pNum.value = Math.round(f*100);
+  aplicarFator(f);
+}
+function aplicarFator(f){
+  const pacs = DATA.parametros.pacotes;
   pacs.forEach(p => {
     const n = Math.round(p.cotas_totais * f);
     SIM.cotas[p.nome] = n;
@@ -1683,7 +1710,10 @@ function aplicarPreset(preset){
 }
 function marcarPreset(k){ els('.sim-preset button').forEach(b=>b.classList.toggle('active', b.dataset.preset===k)); }
 
+function pintarRanges(){ els('input[type=range]').forEach(s => { const mn = +s.min || 0, mx = +s.max || 0;
+  s.style.setProperty('--p', (mx > mn ? (Math.min(mx, +s.value) - mn) / (mx - mn) * 100 : 0) + '%'); }); }
 function recalc(){
+  pintarRanges();
   const pacs = DATA.parametros.pacotes;
   let fat=0, custo=0, totalCotas=0;
   pacs.forEach(p => {

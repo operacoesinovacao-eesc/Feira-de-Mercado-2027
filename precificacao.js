@@ -348,9 +348,9 @@ function comparar(){
   ];
   const melhor = (f, dir) => { if(!f || !dir || X.length < 2) return null; const v = X.map(f).filter(v => v != null); if(v.length < 2) return null;
     const b = dir === 'max' ? Math.max(...v) : Math.min(...v); return v.every(x => x === b) ? null : b; };
-  const cab = X.map(x => `<th class="num cmp-col"><span class="cmp-cor" style="background:${x.c.cor}"></span>${x.c.escolhido ? '<span class="cen-star">★</span> ' : ''}${esc(x.c.nome)}
-    ${x.c.rascunho ? '<br><small class="warn-txt">alterações não salvas</small>' : ''}
-    <br>${x.c.aberto ? '<small class="muted">aberto no simulador</small>' : `<button type="button" class="btn-sm cmp-abrir" data-abrir="${esc(x.c.nome)}">Abrir</button>`}</th>`).join('');
+  const cab = X.map(x => `<th class="num cmp-col"><div class="cmp-h">
+    <div class="cmp-h-nome"><span class="cmp-cor" style="background:${x.c.cor}"></span>${x.c.escolhido ? '<span class="cen-star">★</span>' : ''}<span>${esc(x.c.nome)}</span></div>
+    <div class="cmp-h-sub">${x.c.rascunho ? '<span class="cmp-tag warn">não salvo</span>' : ''}${x.c.aberto ? '<span class="cmp-tag">aberto no simulador</span>' : `<button type="button" class="btn-sm cmp-abrir" data-abrir="${esc(x.c.nome)}">Abrir</button>`}</div></div></th>`).join('');
   const corpo = linhas.map(([rot, f, txt, dir, forte]) => { const b = melhor(f, dir);
     return `<tr class="${forte ? 'cmp-forte' : ''}"><th scope="row">${rot}</th>${X.map(x => { const v = f ? f(x) : null;
       return `<td class="num mono ${b != null && v === b ? 'cmp-melhor' : ''}">${txt(x)}</td>`; }).join('')}</tr>`; }).join('');

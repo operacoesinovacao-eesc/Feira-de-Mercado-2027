@@ -68,24 +68,26 @@ function salvarLocal(){ try{ localStorage.setItem(LS_KEY, JSON.stringify({sig:SI
 
 // ---------- cálculo ----------
 function calc(){
-  const pk = pacotes(), tot = {}, lib = {}, sob = {};
+  const pk = pacotes(), tot = {}, lib = {}, libPed = {}, sob = {};
   let totPl = 0, custoPl = 0, maxBase = 0;
-  pk.forEach(p => { tot[p.nome] = p.cotas_totais; totPl += p.cotas_totais; custoPl += p.cotas_totais*p.custo_estande; maxBase += p.cotas_totais*p.preco_tabela; lib[p.nome] = 0; sob[p.nome] = 0; });
+  pk.forEach(p => { tot[p.nome] = p.cotas_totais; totPl += p.cotas_totais; custoPl += p.cotas_totais*p.custo_estande; maxBase += p.cotas_totais*p.preco_tabela; lib[p.nome] = 0; libPed[p.nome] = 0; sob[p.nome] = 0; });
   const gp = DATA.gastos_previstos || {};
   const outros = P.incluirOutros ? num((gp.fixos_dtrip||{}).total) + num((gp.outros||{}).total) : 0;
   let acum = 0, cAcum = 0, vendT = 0, cobre = -1;
   const rows = P.editais.map((L, i) => {
-    const r = {L, disp:{}, vend:{}, preco:{}, excede:{}, rec:0, libT:0, dispT:0, vendT:0};
+    const r = {L, libEf:{}, libExc:{}, disp:{}, vend:{}, preco:{}, excede:{}, rec:0, libT:0, dispT:0, vendT:0};
     pk.forEach(p => { const k = p.nome, v = L.pk[k];
-      lib[k] += v.lib; r.disp[k] = v.lib + sob[k]; r.vend[k] = Math.min(r.disp[k], v.vende); r.excede[k] = v.vende > r.disp[k];
+      // não dá para liberar mais estandes do que as cotas que ainda restam
+      const libEf = Math.min(v.lib, Math.max(0, tot[k] - lib[k])); r.libEf[k] = libEf; r.libExc[k] = v.lib - libEf;
+      libPed[k] += v.lib; lib[k] += libEf; r.disp[k] = libEf + sob[k]; r.vend[k] = Math.min(r.disp[k], v.vende); r.excede[k] = v.vende > r.disp[k];
       r.preco[k] = Math.max(0, p.preco_tabela + v.reaj); r.rec += r.vend[k]*r.preco[k]; sob[k] = r.disp[k] - r.vend[k];
-      r.libT += v.lib; r.dispT += r.disp[k]; r.vendT += r.vend[k]; cAcum += r.vend[k]*p.custo_estande; });
+      r.libT += libEf; r.dispT += r.disp[k]; r.vendT += r.vend[k]; cAcum += r.vend[k]*p.custo_estande; });
     acum += r.rec; vendT += r.vendT; r.acum = acum; r.custo = cAcum + outros; // a Dtrip só cobra pelos estandes vendidos
     if(cobre < 0 && r.acum >= r.custo && r.acum > 0) cobre = i;
     return r;
   });
   const custoEst = cAcum, custo = custoEst + outros;
-  return {pk, tot, totPl, maxBase, lib, sob, rows, rec:acum, custoEst, outros, custo, sobra:acum-custo, vendT, cobre};
+  return {pk, tot, totPl, maxBase, lib, libPed, sob, rows, rec:acum, custoEst, outros, custo, sobra:acum-custo, vendT, cobre};
 }
 function mensal(R){
   const ent = {}, cus = {}, add = (o, m, v) => { if(m && v) o[m] = (o[m]||0) + v; };
@@ -123,7 +125,7 @@ function montarEditais(){
       <tbody>${pk.map(p => `<tr data-k="${esc(p.nome)}">
         <td><span class="pill ${pacClass(p.nome)}">${esc(p.nome)}</span></td>
         <td class="num mono ed-ant" id="ed-a-${i}-${pacClass(p.nome)}"></td>
-        <td class="num"><input type="number" min="0" step="1" inputmode="numeric" data-f="lib" value="${L.pk[p.nome].lib}" aria-label="${esc(p.nome)}: libera"></td>
+        <td class="num"><input type="number" min="0" step="1" inputmode="numeric" data-f="lib" value="${L.pk[p.nome].lib}" aria-label="${esc(p.nome)}: libera"><div class="ed-disp" id="ed-l-${i}-${pacClass(p.nome)}"></div></td>
         <td class="num mono ed-venda" id="ed-v-${i}-${pacClass(p.nome)}"></td>
         <td class="num"><input type="number" min="0" step="1" inputmode="numeric" data-f="vende" value="${L.pk[p.nome].vende}" aria-label="${esc(p.nome)}: espera vender"><div class="ed-disp" id="ed-d-${i}-${pacClass(p.nome)}"></div></td>
         <td class="num mono ed-sobra" id="ed-s-${i}-${pacClass(p.nome)}"></td>
@@ -169,7 +171,7 @@ function atualizar(){
     + `<span>Margem média por estande<b>${R.vendT ? BRL(R.sobra/R.vendT) : '–'}</b></span>`;
   R.rows.forEach((r, i) => {
     pk.forEach(p => { const k = p.nome, c = pacClass(k), v = r.L.pk[k], mg = r.preco[k] - p.custo_estande;
-      const ant = r.disp[k] - v.lib, sob = r.disp[k] - r.vend[k];
+      const ant = r.disp[k] - r.libEf[k], sob = r.disp[k] - r.vend[k];
       const set = (id, h) => { const e = el(id); if(e) e.innerHTML = h; };
       set(`#ed-a-${i}-${c}`, ant ? `<span class="ed-chip">${ant}</span>` : '<span class="muted">–</span>');
       set(`#ed-v-${i}-${c}`, `<b>${r.disp[k]}</b>`);
@@ -178,6 +180,8 @@ function atualizar(){
       const pe = el(`#ed-p-${i}-${c}`); if(pe) pe.innerHTML = `${BRL(r.preco[k])}${v.reaj ? `<br><small class="muted">${v.reaj > 0 ? '+' : '−'}${BRL(Math.abs(v.reaj))} (${v.reaj > 0 ? '+' : ''}${pctTxt(v.reaj, p.preco_tabela)})</small>` : ''}`;
       const me = el(`#ed-m-${i}-${c}`); if(me) me.innerHTML = `${BRL(mg)}<br><small class="muted">${pctTxt(mg, r.preco[k])}</small>`;
       const inp = document.querySelector(`.ed-card[data-i="${i}"] tr[data-k="${CSS.escape(k)}"] input[data-f="vende"]`); if(inp) inp.classList.toggle('erro', r.excede[k]);
+      const inl = document.querySelector(`.ed-card[data-i="${i}"] tr[data-k="${CSS.escape(k)}"] input[data-f="lib"]`); if(inl) inl.classList.toggle('erro', r.libExc[k] > 0);
+      set(`#ed-l-${i}-${c}`, r.libExc[k] > 0 ? `<span class="neg">${r.libEf[k] ? `Só restavam ${r.libEf[k]}` : 'Não resta nenhuma'} de ${R.tot[k]} cotas: a conta usa ${r.libEf[k]}</span>` : '');
     });
     const rr = el('#ed-r-' + i); if(rr) rr.textContent = `Vende ${r.vendT} de ${r.dispT} à venda · ${r.dispT - r.vendT} ${i === R.rows.length - 1 ? 'ficam sem vender' : 'passam pro próximo'} · receita de ${BRL(r.rec)}`;
   });
@@ -191,9 +195,9 @@ function atualizar(){
 
   // avisos de liberação
   const vendPk = {}; pk.forEach(p => { vendPk[p.nome] = R.rows.reduce((t, r) => t + r.vend[p.nome], 0); });
-  el('#prec-avisos').innerHTML = pk.map(p => { const k = p.nome, tot = R.tot[k], lib = R.lib[k], ven = vendPk[k], falta = tot - lib, sob = R.sob[k];
-    const cls = falta < 0 ? 'danger' : (falta > 0 || sob > 0) ? 'warn' : 'ok';
-    const ext = falta > 0 ? ` · faltam liberar ${falta}` : falta < 0 ? ` · ${-falta} a mais do que existe` : '';
+  el('#prec-avisos').innerHTML = pk.map(p => { const k = p.nome, tot = R.tot[k], lib = R.lib[k], ven = vendPk[k], falta = tot - lib, sob = R.sob[k], extra = R.libPed[k] - lib;
+    const cls = extra > 0 ? 'danger' : (falta > 0 || sob > 0) ? 'warn' : 'ok';
+    const ext = (falta > 0 ? ` · faltam liberar ${falta}` : '') + (extra > 0 ? ` · ${extra} liberados a mais do que existe (ignorados)` : '');
     return `<span class="pill ${cls}">${esc(k)}: ${ven} de ${tot} vendidos${sob ? ` · ${sob} sem vender` : ''}${ext}</span>`; }).join('');
 
   // gráfico: estandes em cada edital (vendidos × passam pro próximo)

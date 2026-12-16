@@ -1,0 +1,302 @@
+// ============================================================
+// PRECIFICAÇÃO — editais em levas, preço e margem por estande,
+// projeção mês a mês. Os editais vêm da aba "Editais" da planilha
+// (se existir); as mudanças feitas aqui são uma simulação e ficam
+// salvas só neste navegador. Para valer para todo mundo, use
+// "Copiar para a planilha" e cole na aba Editais.
+// ============================================================
+(function(){
+const LS_KEY = 'feira2027_precificacao_v1';
+const MESES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+const MAP_MES_PLANILHA = {Jan:1,Fev:2,Mar:3,Abr:4,Mai:5,Jun:6,Jul:7,Ago:8,Set:9,Out:10,Nov:11,Dez:12};
+let P = null;      // estado da simulação
+let SIG = '';      // assinatura do que veio da planilha
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = (v, d=0) => { const x = Number(v); return Number.isFinite(x) ? x : d; };
+const clone = o => JSON.parse(JSON.stringify(o));
+const pctTxt = (a, b) => b ? (Math.round(a/b*1000)/10).toLocaleString('pt-BR') + '%' : '–';
+const mk = (y, m) => y + '-' + String(m).padStart(2, '0');
+const mesNome = m => { const [y, mm] = m.split('-'); return (MESES[+mm-1] || '?') + '/' + y.slice(2); };
+const diaMes = s => { const p = String(s||'').split('-'); return p.length === 3 ? (+p[2]) + ' ' + (MESES[+p[1]-1] || '?') : '–'; };
+
+function pacotes(){
+  // Só pacotes com estande (custo > 0) entram nos editais
+  return (DATA.parametros.pacotes || []).filter(p => p.cotas_totais > 0 && p.custo_estande > 0);
+}
+function anoEvento(){
+  const d = DATA.parametros.data_evento_1 ? new Date(DATA.parametros.data_evento_1) : null;
+  return d && !isNaN(d) ? d.getFullYear() : 2027;
+}
+// "ago/27", "2027-08", Date → "2027-08"
+function mesDe(v){
+  if(!v) return '';
+  const s = String(v).trim().toLowerCase();
+  let m = s.match(/^(\d{4})-(\d{2})/); if(m) return m[1] + '-' + m[2];
+  m = s.match(/^([a-zç]{3})[a-z]*\/?(\d{2,4})$/);
+  if(m){ const i = MESES.indexOf(m[1]); if(i >= 0){ const y = m[2].length === 2 ? 2000 + +m[2] : +m[2]; return mk(y, i+1); } }
+  const d = new Date(v); return isNaN(d) ? '' : mk(d.getFullYear(), d.getMonth()+1);
+}
+
+// ---------- estado inicial ----------
+function exemplo(){
+  // Sem editais na planilha: começa com um edital liberando todas as cotas, para preencher
+  return [{nome:'1º edital', abre:'', fecha:'', pk:Object.fromEntries(pacotes().map(p => [p.nome, {lib:p.cotas_totais, vende:0, reaj:0}]))}];
+}
+function parcelasPadrao(){
+  const pr = DATA.parametros, y = anoEvento();
+  const pct = num(pr.pct_pago_contratacao, .5);
+  const m1 = mesDe(pr.mes_parcela_1), m2 = mesDe(pr.mes_parcela_2);
+  return [{nome:'Sinal da Dtrip', mes:m1, pct:Math.round(pct*100)}, {nome:'Saldo da Dtrip', mes:m2, pct:Math.round((1-pct)*100)}];
+}
+function estadoDaPlanilha(){
+  return {
+    editais: (DATA.editais && DATA.editais.length) ? clone(DATA.editais) : exemplo(),
+    incluirOutros: true, parcelas: parcelasPadrao(),
+    fonte: (DATA.editais && DATA.editais.length) ? 'planilha' : 'exemplo',
+  };
+}
+function normalizar(s){
+  const pk = pacotes();
+  s.editais = (s.editais || []).slice(0, 12).map(e => ({nome:String(e.nome ?? ''), abre:String(e.abre || ''), fecha:String(e.fecha || ''),
+    pk:Object.fromEntries(pk.map(p => { const v = (e.pk || {})[p.nome] || {}; return [p.nome, {lib:Math.max(0, Math.round(num(v.lib))), vende:Math.max(0, Math.round(num(v.vende))), reaj:Math.round(num(v.reaj))}]; }))}));
+  delete s.custoModo;
+  s.incluirOutros = s.incluirOutros !== false;
+  s.parcelas = parcelasPadrao();
+  return s;
+}
+function salvarLocal(){ try{ localStorage.setItem(LS_KEY, JSON.stringify({sig:SIG, estado:P})); }catch(_){} }
+
+// ---------- cálculo ----------
+function calc(){
+  const pk = pacotes(), tot = {}, lib = {}, sob = {};
+  let totPl = 0, custoPl = 0, maxBase = 0;
+  pk.forEach(p => { tot[p.nome] = p.cotas_totais; totPl += p.cotas_totais; custoPl += p.cotas_totais*p.custo_estande; maxBase += p.cotas_totais*p.preco_tabela; lib[p.nome] = 0; sob[p.nome] = 0; });
+  const gp = DATA.gastos_previstos || {};
+  const outros = P.incluirOutros ? num((gp.fixos_dtrip||{}).total) + num((gp.outros||{}).total) : 0;
+  let acum = 0, cAcum = 0, vendT = 0, cobre = -1;
+  const rows = P.editais.map((L, i) => {
+    const r = {L, disp:{}, vend:{}, preco:{}, excede:{}, rec:0, libT:0, dispT:0, vendT:0};
+    pk.forEach(p => { const k = p.nome, v = L.pk[k];
+      lib[k] += v.lib; r.disp[k] = v.lib + sob[k]; r.vend[k] = Math.min(r.disp[k], v.vende); r.excede[k] = v.vende > r.disp[k];
+      r.preco[k] = Math.max(0, p.preco_tabela + v.reaj); r.rec += r.vend[k]*r.preco[k]; sob[k] = r.disp[k] - r.vend[k];
+      r.libT += v.lib; r.dispT += r.disp[k]; r.vendT += r.vend[k]; cAcum += r.vend[k]*p.custo_estande; });
+    acum += r.rec; vendT += r.vendT; r.acum = acum; r.custo = cAcum + outros; // a Dtrip só cobra pelos estandes vendidos
+    if(cobre < 0 && r.acum >= r.custo && r.acum > 0) cobre = i;
+    return r;
+  });
+  const custoEst = cAcum, custo = custoEst + outros;
+  return {pk, tot, totPl, maxBase, lib, sob, rows, rec:acum, custoEst, outros, custo, sobra:acum-custo, vendT, cobre};
+}
+function mensal(R){
+  const ent = {}, cus = {}, add = (o, m, v) => { if(m && v) o[m] = (o[m]||0) + v; };
+  let semData = 0, pctT = 0, semMes = 0;
+  R.rows.forEach(r => { const f = mesDe(r.L.fecha) || mesDe(r.L.abre); if(f) add(ent, f, r.rec); else semData += r.rec; });
+  P.parcelas.forEach(p => { pctT += p.pct; const v = R.custoEst*p.pct/100; if(p.mes) add(cus, p.mes, v); else semMes += v; });
+  if(P.incluirOutros && Array.isArray(DATA.lancamentos) && DATA.lancamentos.length){
+    DATA.lancamentos.forEach(x => { const c = String(x.categoria||'').toLowerCase(); if(c.startsWith('estande') || c.startsWith('vari')) return;
+      const m = String(x.data||'').slice(0,7); if(m) add(cus, m, num(x.valor)); else semMes += num(x.valor); });
+  } else if(P.incluirOutros){
+    const y = anoEvento(), gp = DATA.gastos_previstos || {};
+    ['fixos_dtrip','outros'].forEach(c => Object.entries((gp[c]||{}).por_mes || {}).forEach(([m, v]) => { const n = MAP_MES_PLANILHA[m]; if(n) add(cus, mk(y, n), num(v)); }));
+  }
+  const todos = [...Object.keys(ent), ...Object.keys(cus)].sort(); const meses = [];
+  if(todos.length){ let [y, m] = todos[0].split('-').map(Number); const fim = todos[todos.length-1];
+    while(mk(y, m) <= fim && meses.length < 36){ meses.push(mk(y, m)); m++; if(m > 12){ m = 1; y++; } } }
+  let ac = 0;
+  return {lin: meses.map(m => { const e = ent[m]||0, c = cus[m]||0; ac += e - c; return {m, e, c, s:e-c, ac}; }), semData, pctT, semMes};
+}
+
+// ---------- montagem da tela ----------
+function montarEditais(){
+  const pk = pacotes();
+  el('#prec-editais').innerHTML = P.editais.map((L, i) => `
+  <div class="ed-card" data-i="${i}">
+    <div class="ed-top">
+      <input class="ed-nome" data-f="nome" value="${esc(L.nome)}" maxlength="40" aria-label="Nome do edital" placeholder="Nome do edital">
+      <label>Abre <input type="date" data-f="abre" value="${esc(L.abre)}"></label>
+      <label>Fecha <input type="date" data-f="fecha" value="${esc(L.fecha)}"></label>
+    </div>
+    <div class="tbl-wrap ed-tbl"><table>
+      <thead><tr class="ed-grp"><th></th><th colspan="5" class="ed-g-est">Estandes</th><th colspan="3" class="ed-g-pr ed-sep">Preço</th></tr>
+        <tr><th>Pacote</th><th class="num">Do edital anterior</th><th class="num">+ Libera agora</th><th class="num">= À venda</th><th class="num">Espera vender</th><th class="num">${i === P.editais.length - 1 ? 'Ficam sem vender' : '→ Passam pro próximo'}</th>
+        <th class="num ed-sep">Reajuste (R$)</th><th class="num">Preço</th><th class="num">Margem por estande</th></tr></thead>
+      <tbody>${pk.map(p => `<tr data-k="${esc(p.nome)}">
+        <td><span class="pill ${pacClass(p.nome)}">${esc(p.nome)}</span></td>
+        <td class="num mono ed-ant" id="ed-a-${i}-${pacClass(p.nome)}"></td>
+        <td class="num"><input type="number" min="0" step="1" inputmode="numeric" data-f="lib" value="${L.pk[p.nome].lib}" aria-label="${esc(p.nome)}: libera"></td>
+        <td class="num mono ed-venda" id="ed-v-${i}-${pacClass(p.nome)}"></td>
+        <td class="num"><input type="number" min="0" step="1" inputmode="numeric" data-f="vende" value="${L.pk[p.nome].vende}" aria-label="${esc(p.nome)}: espera vender"><div class="ed-disp" id="ed-d-${i}-${pacClass(p.nome)}"></div></td>
+        <td class="num mono ed-sobra" id="ed-s-${i}-${pacClass(p.nome)}"></td>
+        <td class="num ed-sep"><input type="number" step="100" inputmode="numeric" data-f="reaj" value="${L.pk[p.nome].reaj}" aria-label="${esc(p.nome)}: reajuste em reais"></td>
+        <td class="num mono" id="ed-p-${i}-${pacClass(p.nome)}"></td>
+        <td class="num mono" id="ed-m-${i}-${pacClass(p.nome)}"></td></tr>`).join('')}</tbody>
+    </table></div>
+    <div class="ed-foot"><span class="muted" id="ed-r-${i}"></span>
+      <span class="ed-pct">Preencher “espera vender” com <input type="number" min="0" max="100" step="5" value="80" id="ed-pc-${i}" aria-label="Porcentagem"> % <button type="button" class="btn-sm" data-act="pct">Aplicar</button></span>
+      <button type="button" class="btn-sm danger" data-act="rm">Remover</button></div>
+  </div>`).join('') + `<button type="button" class="ed-add" data-act="add">+ Adicionar edital</button>`;
+}
+function montarParcelas(){
+  P.parcelas = parcelasPadrao();
+  const mt = m => { const [y, mm] = (m||'').split('-'); return y ? (MESES[+mm-1] || '?') + '/' + y.slice(2) : 'sem mês'; };
+  el('#prec-parcelas').innerHTML = P.parcelas.map(x => `<div class="prec-linha"><span>${esc(x.nome)}</span><b>${x.pct}% em ${mt(x.mes)}</b></div>`).join('')
+    + `<p class="cover-note" style="margin:4px 0 0">Para mudar, use a aba <a href="#config" onclick="ativar('config');return false;">Pacotes e evento</a>.</p>`;
+  el('#prec-outros').checked = P.incluirOutros;
+}
+function tudo(){ montarEditais(); montarParcelas(); atualizar(); }
+
+// ---------- saídas ----------
+function atualizar(){
+  const R = calc(), pk = R.pk;
+  const nl = P.editais.length;
+  el('#prec-fonte').innerHTML = P.fonte === 'planilha'
+    ? 'Estes são os editais salvos. Mude o que quiser: os números se atualizam na hora, e o botão <b>Salvar editais</b> grava para todo mundo ver.'
+    : P.fonte === 'local' ? '<span class="warn-txt">Você tem alterações nos editais que ainda não foram salvas.</span> Use <b>Salvar editais</b> para gravar ou <b>Descartar alterações</b> para voltar ao que está salvo.'
+    : 'Ainda não há editais salvos. Preencha o 1º edital abaixo (datas, quantos estandes vender e reajuste), adicione os próximos e clique em <b>Salvar editais</b>.';
+  el('#prec-salvar').classList.toggle('primary', P.fonte !== 'planilha');
+  el('#prec-reset').style.display = P.fonte === 'local' ? '' : 'none';
+  el('#kpis-prec').innerHTML = [
+    kpi('Receita projetada', BRL(R.rec), `${nl} ${nl === 1 ? 'edital' : 'editais'} · com tudo vendido a preço de tabela: ${BRL(R.maxBase)}`),
+    kpi('Custo total', BRL(R.custo), `${R.vendT} estandes vendidos ${BRL(R.custoEst)}${R.outros ? ` + outros gastos ${BRL(R.outros)}` : ''}`),
+    kpi('Resultado projetado', BRL(R.sobra), R.rec ? `${pctTxt(R.sobra, R.rec)} do faturamento` : '', R.sobra >= 0 ? 'ok' : 'danger'),
+    kpi('Estandes vendidos', `${R.vendT} de ${R.totPl}`, `${pctTxt(R.vendT, R.totPl)} das cotas`, null, R.totPl ? R.vendT/R.totPl : 0),
+    kpi('Custo coberto no', R.cobre >= 0 ? esc(P.editais[R.cobre].nome || ('Edital ' + (R.cobre+1))) : 'Não cobre', R.cobre >= 0 ? (P.editais[R.cobre].fecha ? 'Fecha em ' + diaMes(P.editais[R.cobre].fecha) : '') : `Faltam ${BRL(R.custo - R.rec)}`, R.cobre >= 0 ? 'ok' : 'warn'),
+    kpi('Margem média por estande', R.vendT ? BRL(R.sobra/R.vendT) : '–', 'Depois de todos os custos'),
+  ].join('');
+
+  el('#prec-resumo').innerHTML = `<span>Receita<b>${BRL(R.rec)}</b></span><span>Custo<b>${BRL(R.custo)}</b></span>`
+    + `<span>Resultado<b class="${R.sobra >= 0 ? 'ok' : 'neg'}">${BRL(R.sobra)}</b></span><span>Vendidos<b>${R.vendT} de ${R.totPl}</b></span>`
+    + `<span>Margem média por estande<b>${R.vendT ? BRL(R.sobra/R.vendT) : '–'}</b></span>`;
+  R.rows.forEach((r, i) => {
+    pk.forEach(p => { const k = p.nome, c = pacClass(k), v = r.L.pk[k], mg = r.preco[k] - p.custo_estande;
+      const ant = r.disp[k] - v.lib, sob = r.disp[k] - r.vend[k];
+      const set = (id, h) => { const e = el(id); if(e) e.innerHTML = h; };
+      set(`#ed-a-${i}-${c}`, ant ? `<span class="ed-chip">${ant}</span>` : '<span class="muted">–</span>');
+      set(`#ed-v-${i}-${c}`, `<b>${r.disp[k]}</b>`);
+      set(`#ed-s-${i}-${c}`, sob ? `<span class="ed-chip ${i === R.rows.length - 1 ? 'fim' : ''}">${sob}</span>` : '<span class="muted">0</span>');
+      set(`#ed-d-${i}-${c}`, r.excede[k] ? `<span class="neg">Só ${r.disp[k]} à venda: a conta usa ${r.disp[k]}</span>` : '');
+      const pe = el(`#ed-p-${i}-${c}`); if(pe) pe.innerHTML = `${BRL(r.preco[k])}${v.reaj ? `<br><small class="muted">${v.reaj > 0 ? '+' : '−'}${BRL(Math.abs(v.reaj))} (${v.reaj > 0 ? '+' : ''}${pctTxt(v.reaj, p.preco_tabela)})</small>` : ''}`;
+      const me = el(`#ed-m-${i}-${c}`); if(me) me.innerHTML = `${BRL(mg)}<br><small class="muted">${pctTxt(mg, r.preco[k])}</small>`;
+      const inp = document.querySelector(`.ed-card[data-i="${i}"] tr[data-k="${CSS.escape(k)}"] input[data-f="vende"]`); if(inp) inp.classList.toggle('erro', r.excede[k]);
+    });
+    const rr = el('#ed-r-' + i); if(rr) rr.textContent = `Vende ${r.vendT} de ${r.dispT} à venda · ${r.dispT - r.vendT} ${i === R.rows.length - 1 ? 'ficam sem vender' : 'passam pro próximo'} · receita de ${BRL(r.rec)}`;
+  });
+
+  // tabela de preço e margem
+  el('#prec-margem thead').innerHTML = `<tr><th>Pacote</th><th class="num">Custo por estande</th><th class="num">Preço de tabela</th>${R.rows.map((r, i) => `<th class="num">${esc(r.L.nome || 'Edital ' + (i+1))}</th>`).join('')}</tr>`;
+  el('#prec-margem tbody').innerHTML = pk.map(p => { const mb = p.preco_tabela - p.custo_estande;
+    return `<tr><td><span class="pill ${pacClass(p.nome)}">${esc(p.nome)}</span></td><td class="num mono">${BRL(p.custo_estande)}</td>
+    <td class="num mono">${BRL(p.preco_tabela)}<br><small class="muted">margem ${BRL(mb)} · ${pctTxt(mb, p.preco_tabela)}</small></td>
+    ${R.rows.map(r => { const m = r.preco[p.nome] - p.custo_estande; return `<td class="num mono">${BRL(r.preco[p.nome])}<br><small class="muted">margem ${BRL(m)} · ${pctTxt(m, r.preco[p.nome])}</small></td>`; }).join('')}</tr>`; }).join('');
+
+  // avisos de liberação
+  const vendPk = {}; pk.forEach(p => { vendPk[p.nome] = R.rows.reduce((t, r) => t + r.vend[p.nome], 0); });
+  el('#prec-avisos').innerHTML = pk.map(p => { const k = p.nome, tot = R.tot[k], lib = R.lib[k], ven = vendPk[k], falta = tot - lib, sob = R.sob[k];
+    const cls = falta < 0 ? 'danger' : (falta > 0 || sob > 0) ? 'warn' : 'ok';
+    const ext = falta > 0 ? ` · faltam liberar ${falta}` : falta < 0 ? ` · ${-falta} a mais do que existe` : '';
+    return `<span class="pill ${cls}">${esc(k)}: ${ven} de ${tot} vendidos${sob ? ` · ${sob} sem vender` : ''}${ext}</span>`; }).join('');
+
+  // gráfico: estandes em cada edital (vendidos × passam pro próximo)
+  destroyChart('chart-prec-est');
+  new Chart(el('#chart-prec-est'), {type:'bar',
+    data:{labels:R.rows.map((r, i) => r.L.nome || 'Edital ' + (i+1)), datasets:[
+      {label:'Vendidos', data:R.rows.map(r => r.vendT), backgroundColor:'#00d9b5', stack:'e', borderRadius:4},
+      {label:'Não vendidos (passam pro próximo)', data:R.rows.map(r => r.dispT - r.vendT), backgroundColor:'rgba(255,184,77,.55)', stack:'e', borderRadius:4},
+    ]},
+    options:{maintainAspectRatio:false, plugins:{legend:{position:'bottom', labels:{usePointStyle:true, pointStyle:'circle', boxWidth:8}},
+      tooltip:{callbacks:{footer:its => { const r = R.rows[its[0].dataIndex]; const ant = r.dispT - r.libT;
+        return `À venda: ${r.dispT} = ${r.libT} liberados${ant ? ` + ${ant} do anterior` : ''}`; }}}},
+      scales:{x:{stacked:true, grid:{display:false}}, y:{stacked:true, beginAtZero:true, ticks:{precision:0}}}}});
+
+  // gráfico: receita acumulada × custo
+  destroyChart('chart-prec-acum');
+  new Chart(el('#chart-prec-acum'), {
+    data:{labels:R.rows.map((r, i) => r.L.nome || 'Edital ' + (i+1)),
+      datasets:[
+        {type:'bar', label:'Acumulado até o edital anterior', data:R.rows.map(r => r.acum - r.rec), backgroundColor:'rgba(91,127,255,.35)', stack:'a', borderRadius:4},
+        {type:'bar', label:'Receita deste edital', data:R.rows.map(r => r.rec), backgroundColor:'#5b7fff', stack:'a', borderRadius:4},
+        {type:'line', label:'Custo total', data:R.rows.map(r => r.custo), borderColor:'#ff6b7a', borderDash:[6,4], pointRadius:3, pointBackgroundColor:'#ff6b7a', tension:0},
+      ]},
+    options:{maintainAspectRatio:false, plugins:{legend:{position:'bottom'}, tooltip:{callbacks:{label:c => `${c.dataset.label}: ${BRL(c.raw)}`}}},
+      scales:{x:{stacked:true}, y:{stacked:true, ticks:{callback:v => BRL(v)}}}}
+  });
+
+  // mês a mês
+  const M = mensal(R), L = M.lin;
+  destroyChart('chart-prec-mes');
+  new Chart(el('#chart-prec-mes'), {
+    data:{labels:L.map(x => mesNome(x.m)),
+      datasets:[
+        {type:'bar', label:'Entradas', data:L.map(x => x.e), backgroundColor:'#00d9b5', borderRadius:4},
+        {type:'bar', label:'Custos', data:L.map(x => -x.c), backgroundColor:'#ff6b7a', borderRadius:4},
+        {type:'line', label:'Saldo acumulado', data:L.map(x => x.ac), borderColor:'#f5c451', backgroundColor:'#f5c451', pointRadius:3, tension:.25},
+      ]},
+    options:{maintainAspectRatio:false, plugins:{legend:{position:'bottom'}, tooltip:{callbacks:{label:c => `${c.dataset.label}: ${BRL(Math.abs(c.raw))}`}}},
+      scales:{y:{ticks:{callback:v => BRL(v)}}}}
+  });
+  el('#prec-mes tbody').innerHTML = L.map(x => `<tr><td>${mesNome(x.m)}</td><td class="num mono">${x.e ? BRL(x.e) : '–'}</td><td class="num mono">${x.c ? BRL(x.c) : '–'}</td><td class="num mono ${x.s < 0 ? 'neg' : ''}">${BRL(x.s)}</td><td class="num mono ${x.ac < 0 ? 'neg' : ''}"><b>${BRL(x.ac)}</b></td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">Defina as datas dos editais e os meses das parcelas.</td></tr>';
+  const pior = L.reduce((a, x) => x.ac < a.ac ? x : a, {ac:0, m:''});
+  const av = [];
+  av.push(pior.m ? `Pior momento do caixa: <b class="neg">${BRL(pior.ac)}</b> em ${mesNome(pior.m)}.` : 'O saldo projetado não fica negativo em nenhum mês.');
+  if(Math.round(M.pctT) !== 100) av.push(`<span class="neg">As parcelas somam ${M.pctT.toLocaleString('pt-BR')}% do custo dos estandes: ajuste para 100%.</span>`);
+  if(M.semData) av.push(`<span class="neg">${BRL(M.semData)} de vendas em editais sem data.</span>`);
+  if(M.semMes) av.push(`<span class="neg">${BRL(M.semMes)} de custos sem mês.</span>`);
+  el('#prec-mes-nota').innerHTML = av.join(' ');
+  salvarLocal();
+}
+
+// ---------- eventos ----------
+function ligar(){
+  const ed = el('#prec-editais');
+  ed.addEventListener('input', e => {
+    const t = e.target, c = t.closest('.ed-card'); if(!c || !t.dataset.f) return;
+    const L = P.editais[+c.dataset.i], f = t.dataset.f, tr = t.closest('tr');
+    if(tr){ const v = L.pk[tr.dataset.k]; v[f] = f === 'reaj' ? Math.round(num(t.value)) : Math.max(0, Math.round(num(t.value))); }
+    else L[f] = t.value;
+    if(P.fonte !== 'local'){ P.fonte = 'local'; }
+    atualizar();
+  });
+  ed.addEventListener('click', e => {
+    const b = e.target.closest('button'); if(!b) return;
+    if(b.dataset.act === 'add'){ const u = P.editais[P.editais.length-1];
+      P.editais.push({nome:(P.editais.length+1) + 'º edital', abre:'', fecha:'', pk:Object.fromEntries(pacotes().map(p => [p.nome, {lib:0, vende:0, reaj:u ? u.pk[p.nome].reaj : 0}]))});
+      P.fonte = 'local'; tudo(); return; }
+    const c = b.closest('.ed-card'); if(!c) return; const i = +c.dataset.i;
+    if(b.dataset.act === 'rm'){
+      if(!b.dataset.ok){ b.dataset.ok = 1; b.textContent = 'Confirmar remoção'; setTimeout(() => { if(b.isConnected){ delete b.dataset.ok; b.textContent = 'Remover'; } }, 4000); return; }
+      P.editais.splice(i, 1); P.fonte = 'local'; tudo(); return; }
+    if(b.dataset.act === 'pct'){ const pc = Math.min(100, Math.max(0, num(el('#ed-pc-' + i).value, 80))); const r = calc().rows[i];
+      pacotes().forEach(p => { P.editais[i].pk[p.nome].vende = Math.round(r.disp[p.nome]*pc/100); });
+      P.fonte = 'local'; tudo(); }
+  });
+  el('#prec-outros').addEventListener('change', e => { P.incluirOutros = e.target.checked; atualizar(); });
+  el('#prec-reset').addEventListener('click', () => {
+    const b = el('#prec-reset');
+    if(!b.dataset.ok){ b.dataset.ok = 1; b.textContent = 'Confirmar: descartar alterações'; setTimeout(() => { delete b.dataset.ok; b.textContent = '↺ Descartar alterações'; }, 4000); return; }
+    delete b.dataset.ok; b.textContent = '↺ Descartar alterações';
+    P = normalizar(estadoDaPlanilha()); tudo(); });
+  el('#prec-salvar').addEventListener('click', async () => {
+    const b = el('#prec-salvar'), m = el('#prec-copiado');
+    const semNome = P.editais.findIndex(e => !e.nome.trim());
+    if(semNome >= 0){ m.innerHTML = `<span class="neg">Dê um nome ao ${semNome + 1}º edital antes de salvar.</span>`; return; }
+    const nomes = P.editais.map(e => e.nome.trim()); if(new Set(nomes).size !== nomes.length){ m.innerHTML = '<span class="neg">Dois editais estão com o mesmo nome. Use nomes diferentes.</span>'; return; }
+    b.disabled = true; m.textContent = 'Salvando…';
+    try{ await salvarDado({t:'editais', lista:JSON.parse(JSON.stringify(P.editais.map(e => ({...e, nome:e.nome.trim()}))))});
+      ativar('precificacao'); el('#prec-copiado').innerHTML = '<span class="ok-txt">Editais salvos.</span>'; }
+    catch(err){ m.innerHTML = `<span class="neg">${esc(err.message)}</span>`; }
+    finally { b.disabled = false; }
+  });
+}
+
+let ligado = false;
+window.initPrecificacao = function(){
+  if(!DATA || !DATA.parametros) return;
+  SIG = JSON.stringify({e:DATA.editais || null, p:pacotes().map(p => p.nome)});
+  let st = null;
+  try{ const raw = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); if(raw && raw.sig === SIG && raw.estado) st = raw.estado; }catch(_){}
+  P = normalizar(st || estadoDaPlanilha());
+  if(!ligado){ ligar(); ligado = true; }
+  tudo();
+};
+})();

@@ -1,12 +1,11 @@
 // ============================================================
-// PRECIFICAÇÃO — editais em levas, preço e margem por estande,
-// projeção mês a mês. Os editais vêm da aba "Editais" da planilha
-// (se existir); as mudanças feitas aqui são uma simulação e ficam
-// salvas só neste navegador. Para valer para todo mundo, use
-// "Copiar para a planilha" e cole na aba Editais.
+// PRECIFICAÇÃO — cenários de editais (cada um com seus editais em levas),
+// preço e margem por estande, projeção mês a mês e comparação entre
+// cenários. Os cenários ficam na aba "Editais" da planilha; o que é
+// mudado aqui fica só neste navegador até clicar em "Salvar cenário".
 // ============================================================
 (function(){
-const LS_KEY = 'feira2027_precificacao_v1';
+const LS_KEY = 'feira2027_precificacao_v2', LS_CEN = 'feira2027_cenario_atual', LS_OCULTOS = 'feira2027_comparar_ocultos';
 const MESES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
 const MAP_MES_PLANILHA = {Jan:1,Fev:2,Mar:3,Abr:4,Mai:5,Jun:6,Jul:7,Ago:8,Set:9,Out:10,Nov:11,Dez:12};
 let P = null;      // estado da simulação
@@ -48,18 +47,29 @@ function parcelasPadrao(){
   const m1 = mesDe(pr.mes_parcela_1), m2 = mesDe(pr.mes_parcela_2);
   return [{nome:'Sinal da Dtrip', mes:m1, pct:Math.round(pct*100)}, {nome:'Saldo da Dtrip', mes:m2, pct:Math.round((1-pct)*100)}];
 }
-function estadoDaPlanilha(){
-  return {
-    editais: (DATA.editais && DATA.editais.length) ? clone(DATA.editais) : exemplo(),
-    incluirOutros: true, parcelas: parcelasPadrao(),
-    fonte: (DATA.editais && DATA.editais.length) ? 'planilha' : 'exemplo',
-  };
+// cenários salvos na planilha (DATA.cenarios); planilhas antigas só têm DATA.editais
+function cenariosSalvos(){
+  if(Array.isArray(DATA.cenarios) && DATA.cenarios.length) return DATA.cenarios;
+  return (DATA.editais && DATA.editais.length) ? [{nome:'Cenário 1', autor:'', escolhido:true, atualizado:'', editais:DATA.editais}] : [];
 }
+function cenarioEscolhido(){ const C = cenariosSalvos(); return C.find(c => c.escolhido) || C[0] || null; }
+function lsGet(k){ try{ return localStorage.getItem(k); }catch(_){ return null; } }
+function lsSet(k, v){ try{ localStorage.setItem(k, v); }catch(_){} }
+function estadoDoCenario(c, incluirOutros){
+  if(!c) return {cen:null, nome:'Cenário 1', autor:usuarioAtual(), escolhido:true, atualizado:'', editais:exemplo(), incluirOutros:incluirOutros !== false, parcelas:parcelasPadrao(), fonte:'exemplo'};
+  return {cen:c.nome, nome:c.nome, autor:c.autor || '', escolhido:!!c.escolhido, atualizado:c.atualizado || '', editais:clone(c.editais), incluirOutros:incluirOutros !== false, parcelas:parcelasPadrao(), fonte:'planilha'};
+}
+function estadoDaPlanilha(){
+  const C = cenariosSalvos(), q = lsGet(LS_CEN);
+  return estadoDoCenario(C.find(c => c.nome === q) || cenarioEscolhido(), P ? P.incluirOutros : true);
+}
+const sujo = () => P.fonte === 'local' || P.fonte === 'novo';
 function normalizar(s){
   const pk = pacotes();
   s.editais = (s.editais || []).slice(0, 12).map(e => ({nome:String(e.nome ?? ''), abre:String(e.abre || ''), fecha:String(e.fecha || ''),
     pk:Object.fromEntries(pk.map(p => { const v = (e.pk || {})[p.nome] || {}; return [p.nome, {lib:Math.max(0, Math.round(num(v.lib))), vende:Math.max(0, Math.round(num(v.vende))), reaj:Math.round(num(v.reaj))}]; }))}));
   delete s.custoModo;
+  s.nome = String(s.nome ?? s.cen ?? 'Cenário 1'); s.autor = String(s.autor || ''); s.escolhido = !!s.escolhido;
   s.incluirOutros = s.incluirOutros !== false;
   s.parcelas = parcelasPadrao();
   return s;
@@ -67,14 +77,14 @@ function normalizar(s){
 function salvarLocal(){ try{ localStorage.setItem(LS_KEY, JSON.stringify({sig:SIG, estado:P})); }catch(_){} }
 
 // ---------- cálculo ----------
-function calc(){
+function calc(S = P){
   const pk = pacotes(), tot = {}, lib = {}, libPed = {}, sob = {};
   let totPl = 0, custoPl = 0, maxBase = 0;
   pk.forEach(p => { tot[p.nome] = p.cotas_totais; totPl += p.cotas_totais; custoPl += p.cotas_totais*p.custo_estande; maxBase += p.cotas_totais*p.preco_tabela; lib[p.nome] = 0; libPed[p.nome] = 0; sob[p.nome] = 0; });
   const gp = DATA.gastos_previstos || {};
-  const outros = P.incluirOutros ? num((gp.fixos_dtrip||{}).total) + num((gp.outros||{}).total) : 0;
+  const outros = S.incluirOutros ? num((gp.fixos_dtrip||{}).total) + num((gp.outros||{}).total) : 0;
   let acum = 0, cAcum = 0, vendT = 0, cobre = -1;
-  const rows = P.editais.map((L, i) => {
+  const rows = S.editais.map((L, i) => {
     const r = {L, libEf:{}, libExc:{}, disp:{}, vend:{}, preco:{}, excede:{}, rec:0, libT:0, dispT:0, vendT:0};
     pk.forEach(p => { const k = p.nome, v = L.pk[k];
       // não dá para liberar mais estandes do que as cotas que ainda restam
@@ -89,15 +99,15 @@ function calc(){
   const custoEst = cAcum, custo = custoEst + outros;
   return {pk, tot, totPl, maxBase, lib, libPed, sob, rows, rec:acum, custoEst, outros, custo, sobra:acum-custo, vendT, cobre};
 }
-function mensal(R){
+function mensal(R, S = P){
   const ent = {}, cus = {}, add = (o, m, v) => { if(m && v) o[m] = (o[m]||0) + v; };
   let semData = 0, pctT = 0, semMes = 0;
   R.rows.forEach(r => { const f = mesDe(r.L.fecha) || mesDe(r.L.abre); if(f) add(ent, f, r.rec); else semData += r.rec; });
-  P.parcelas.forEach(p => { pctT += p.pct; const v = R.custoEst*p.pct/100; if(p.mes) add(cus, p.mes, v); else semMes += v; });
-  if(P.incluirOutros && Array.isArray(DATA.lancamentos) && DATA.lancamentos.length){
+  S.parcelas.forEach(p => { pctT += p.pct; const v = R.custoEst*p.pct/100; if(p.mes) add(cus, p.mes, v); else semMes += v; });
+  if(S.incluirOutros && Array.isArray(DATA.lancamentos) && DATA.lancamentos.length){
     DATA.lancamentos.forEach(x => { const c = String(x.categoria||'').toLowerCase(); if(c.startsWith('estande') || c.startsWith('vari')) return;
       const m = String(x.data||'').slice(0,7); if(m) add(cus, m, num(x.valor)); else semMes += num(x.valor); });
-  } else if(P.incluirOutros){
+  } else if(S.incluirOutros){
     const y = anoEvento(), gp = DATA.gastos_previstos || {};
     ['fixos_dtrip','outros'].forEach(c => Object.entries((gp[c]||{}).por_mes || {}).forEach(([m, v]) => { const n = MAP_MES_PLANILHA[m]; if(n) add(cus, mk(y, n), num(v)); }));
   }
@@ -152,17 +162,19 @@ function atualizar(){
   const R = calc(), pk = R.pk;
   const nl = P.editais.length;
   el('#prec-fonte').innerHTML = P.fonte === 'planilha'
-    ? 'Estes são os editais salvos. Mude o que quiser: os números se atualizam na hora, e o botão <b>Salvar editais</b> grava para todo mundo ver.'
-    : P.fonte === 'local' ? '<span class="warn-txt">Você tem alterações nos editais que ainda não foram salvas.</span> Use <b>Salvar editais</b> para gravar ou <b>Descartar alterações</b> para voltar ao que está salvo.'
-    : 'Ainda não há editais salvos. Preencha o 1º edital abaixo (datas, quantos estandes vender e reajuste), adicione os próximos e clique em <b>Salvar editais</b>.';
+    ? 'Este cenário está salvo. Mude o que quiser: os números se atualizam na hora, e o botão <b>Salvar cenário</b> grava para todo mundo ver. Para testar outra ideia sem mexer neste, use <b>Duplicar</b>.'
+    : P.fonte === 'local' ? '<span class="warn-txt">Você tem alterações neste cenário que ainda não foram salvas.</span> Use <b>Salvar cenário</b> para gravar, <b>Duplicar</b> para guardar as mudanças como um cenário novo, ou <b>Descartar alterações</b> para voltar ao que está salvo.'
+    : P.fonte === 'novo' ? '<span class="warn-txt">Cenário novo, ainda não salvo.</span> Dê um nome, preencha os editais e clique em <b>Salvar cenário</b>.'
+    : 'Ainda não há cenários salvos. Preencha o 1º edital abaixo (datas, quantos estandes vender e reajuste), adicione os próximos e clique em <b>Salvar cenário</b>.';
   el('#prec-salvar').classList.toggle('primary', P.fonte !== 'planilha');
-  el('#prec-reset').style.display = P.fonte === 'local' ? '' : 'none';
+  el('#prec-reset').style.display = sujo() ? '' : 'none';
+  montarBarra();
   el('#kpis-prec').innerHTML = [
     kpi('Receita projetada', BRL(R.rec), `${nl} ${nl === 1 ? 'edital' : 'editais'} · com tudo vendido a preço de tabela: ${BRL(R.maxBase)}`),
     kpi('Custo total', BRL(R.custo), `${R.vendT} estandes vendidos ${BRL(R.custoEst)}${R.outros ? ` + outros gastos ${BRL(R.outros)}` : ''}`),
     kpi('Resultado projetado', BRL(R.sobra), R.rec ? `${pctTxt(R.sobra, R.rec)} do faturamento` : '', R.sobra >= 0 ? 'ok' : 'danger'),
     kpi('Estandes vendidos', `${R.vendT} de ${R.totPl}`, `${pctTxt(R.vendT, R.totPl)} das cotas`, null, R.totPl ? R.vendT/R.totPl : 0),
-    kpi('Custo coberto no', R.cobre >= 0 ? esc(P.editais[R.cobre].nome || ('Edital ' + (R.cobre+1))) : 'Não cobre', R.cobre >= 0 ? (P.editais[R.cobre].fecha ? 'Fecha em ' + diaMes(P.editais[R.cobre].fecha) : '') : `Faltam ${BRL(R.custo - R.rec)}`, R.cobre >= 0 ? 'ok' : 'warn'),
+    kpi('Custo coberto no', R.cobre >= 0 ? esc(R.rows[R.cobre].L.nome || ('Edital ' + (R.cobre+1))) : 'Não cobre', R.cobre >= 0 ? (R.rows[R.cobre].L.fecha ? 'Fecha em ' + diaMes(R.rows[R.cobre].L.fecha) : '') : `Faltam ${BRL(R.custo - R.rec)}`, R.cobre >= 0 ? 'ok' : 'warn'),
     kpi('Margem média por estande', R.vendT ? BRL(R.sobra/R.vendT) : '–', 'Depois de todos os custos'),
   ].join('');
 
@@ -248,9 +260,113 @@ function atualizar(){
   if(M.semMes) av.push(`<span class="neg">${BRL(M.semMes)} de custos sem mês.</span>`);
   el('#prec-mes-nota').innerHTML = av.join(' ');
   salvarLocal();
+  comparar();
+}
+
+// ---------- barra de cenários ----------
+function montarBarra(){
+  const C = cenariosSalvos(), sel = el('#cen-sel'); if(!sel) return;
+  const opts = C.map(c => `<option value="${esc(c.nome)}">${c.escolhido ? '★ ' : ''}${esc(c.nome)}${c.autor ? ' · ' + esc(c.autor.split('@')[0]) : ''}</option>`);
+  if(!P.cen) opts.push(`<option value="">${esc(P.nome || 'Cenário novo')} (não salvo)</option>`);
+  sel.innerHTML = opts.join(''); sel.value = P.cen || '';
+  const nm = el('#cen-nome'); if(document.activeElement !== nm) nm.value = P.nome;
+  const info = [];
+  if(P.autor) info.push('Criado por ' + esc(P.autor));
+  if(P.atualizado) info.push('salvo em ' + esc(P.atualizado));
+  el('#cen-info').innerHTML = (P.escolhido && P.cen ? '<span class="cen-star">★ Cenário escolhido</span> ' : '') + info.join(' · ');
+  const be = el('#cen-escolher'); be.style.display = P.cen && !P.escolhido ? '' : 'none';
+  el('#cen-del').textContent = P.cen ? 'Excluir' : 'Descartar cenário novo';
+  el('#cen-del').style.display = P.fonte === 'exemplo' ? 'none' : '';
+  el('#prec-salvar').textContent = P.cen ? 'Salvar cenário' : 'Salvar cenário novo';
+  const n = C.length + (P.cen ? 0 : 1);
+  el('#cen-cmp').textContent = `Comparar cenários (${n}) →`;
+}
+function msgCen(h){ const m = el('#cen-msg'); if(m){ m.innerHTML = h; clearTimeout(msgCen.t); msgCen.t = setTimeout(() => { m.innerHTML = ''; }, 7000); } }
+function nomeLivre(base){ const C = cenariosSalvos().map(c => c.nome); let n = base, i = 2; while(C.includes(n)) n = base + ' ' + i++; return n; }
+function abrirCenario(nome){
+  if(P.cen === nome){ ativar('precificacao'); return true; }
+  if(sujo()){ msgCen('<span class="neg">Este cenário tem alterações não salvas. Salve, use Duplicar ou descarte antes de abrir outro.</span>'); montarBarra(); ativar('precificacao'); return false; }
+  const c = cenariosSalvos().find(x => x.nome === nome); if(!c) return false;
+  P = normalizar(estadoDoCenario(c, P.incluirOutros)); lsSet(LS_CEN, c.nome); tudo(); ativar('precificacao'); return true;
+}
+
+// ---------- comparação de cenários ----------
+const CORES = ['#5b7fff','#00d9b5','#f5c451','#ff6b7a','#b085f5','#4dc3ff','#ff9f43','#8bd17c'];
+const COR_PAC = {bronze:'#cd8a4b', prata:'#b8c2d1', ouro:'#f5c451'};
+function listaComparar(){
+  // os cenários salvos; o que está aberto entra com as alterações ainda não salvas
+  const L = cenariosSalvos().map(c => ({nome:c.nome, autor:c.autor, escolhido:!!c.escolhido, editais:c.editais, rascunho:false}));
+  if(P && P.fonte !== 'exemplo'){
+    const i = L.findIndex(x => x.nome === P.cen);
+    const d = {nome:P.nome || 'Cenário novo', autor:P.autor, escolhido:P.escolhido && !!P.cen, editais:P.editais, rascunho:sujo(), aberto:true, salvo:P.cen};
+    if(i >= 0) L[i] = d; else L.push(d);
+  }
+  return L;
+}
+function ocultos(){ try{ return new Set(JSON.parse(lsGet(LS_OCULTOS) || '[]')); }catch(_){ return new Set(); } }
+function comparar(){
+  const box = el('#cmp-conteudo'); if(!box) return;
+  const todos = listaComparar(), oc = ocultos();
+  el('#cmp-outros').checked = P.incluirOutros;
+  el('#cmp-chips').innerHTML = todos.map((c, i) => `<label class="cmp-chip"><input type="checkbox" data-n="${esc(c.nome)}" ${oc.has(c.nome) ? '' : 'checked'}><span class="cmp-cor" style="background:${CORES[i % CORES.length]}"></span>${c.escolhido ? '★ ' : ''}${esc(c.nome)}${c.rascunho ? ' <small class="warn-txt">(não salvo)</small>' : ''}</label>`).join('');
+  const L = todos.map((c, i) => ({...c, cor:CORES[i % CORES.length]})).filter(c => !oc.has(c.nome));
+  if(!todos.length){ box.innerHTML = '<p class="muted">Ainda não há cenários salvos. Monte um em <a href="#precificacao" onclick="ativar(\'precificacao\');return false;">Simular editais</a>.</p>'; return; }
+  if(!L.length){ box.innerHTML = '<p class="muted">Marque pelo menos um cenário acima.</p>'; return; }
+  const pk = pacotes();
+  const X = L.map(c => { const S = {editais:normalizar({editais:c.editais}).editais, incluirOutros:P.incluirOutros, parcelas:P.parcelas};
+    const R = calc(S), M = mensal(R, S); const pior = M.lin.reduce((a, x) => x.ac < a.ac ? x : a, {ac:0, m:''});
+    const vendPk = {}, recPk = {}; pk.forEach(p => { vendPk[p.nome] = R.rows.reduce((t, r) => t + r.vend[p.nome], 0); recPk[p.nome] = R.rows.reduce((t, r) => t + r.vend[p.nome]*r.preco[p.nome], 0); });
+    const ult = [...S.editais].reverse().find(e => e.fecha);
+    return {c, S, R, pior, temMes:M.lin.length > 0 && !M.semData, vendPk, recPk, semVender:R.totPl - R.vendT, ult:ult ? ult.fecha : ''}; });
+  const esc0 = X.find(x => x.c.escolhido);
+  // linhas da tabela: [rótulo, valor numérico p/ destacar, texto, melhor ('max'|'min'|null), nota]
+  const linhas = [
+    ['Criado por', null, x => esc(x.c.autor || '–')],
+    ['Editais', null, x => String(x.S.editais.length)],
+    ['Receita projetada', x => x.R.rec, x => BRL(x.R.rec), 'max'],
+    ['Custo total', null, x => BRL(x.R.custo)],
+    ['Resultado', x => x.R.sobra, x => `<b class="${x.R.sobra >= 0 ? 'ok-txt' : 'neg'}">${BRL(x.R.sobra)}</b>` + (esc0 && x !== esc0 ? `<br><small class="muted">${x.R.sobra - esc0.R.sobra >= 0 ? '+' : '−'}${BRL(Math.abs(x.R.sobra - esc0.R.sobra))} vs. escolhido</small>` : ''), 'max', true],
+    ['Resultado sobre a receita', x => x.R.rec ? x.R.sobra/x.R.rec : null, x => x.R.rec ? pctTxt(x.R.sobra, x.R.rec) : '–', 'max'],
+    ['Estandes vendidos', x => x.R.vendT, x => `${x.R.vendT} de ${x.R.totPl}`, 'max'],
+    ['Estandes sem vender', x => x.semVender, x => String(x.semVender), 'min'],
+    ['Margem média por estande', x => x.R.vendT ? x.R.sobra/x.R.vendT : null, x => x.R.vendT ? BRL(x.R.sobra/x.R.vendT) : '–', 'max'],
+    ...pk.map(p => [`Preço médio ${p.nome}`, null, x => x.vendPk[p.nome] ? `${BRL(x.recPk[p.nome]/x.vendPk[p.nome])}<br><small class="muted">${x.vendPk[p.nome]} vendidos · tabela ${BRL(p.preco_tabela)}</small>` : '–']),
+    ['Receita no 1º edital', x => x.R.rec && x.R.rows.length ? x.R.rows[0].rec/x.R.rec : null, x => x.R.rows.length ? `${BRL(x.R.rows[0].rec)}<br><small class="muted">${pctTxt(x.R.rows[0].rec, x.R.rec)} do total</small>` : '–', 'max'],
+    ['Custo coberto no', x => x.R.cobre >= 0 ? -x.R.cobre : null, x => x.R.cobre >= 0 ? esc(x.R.rows[x.R.cobre].L.nome || ((x.R.cobre+1) + 'º edital')) : '<span class="neg">Não cobre</span>', 'max'],
+    ['Pior momento do caixa', x => x.temMes ? x.pior.ac : null, x => !x.temMes ? '<span class="muted">Falta pôr as datas dos editais</span>' : x.pior.m ? `<span class="neg">${BRL(x.pior.ac)}</span><br><small class="muted">em ${mesNome(x.pior.m)}</small>` : '<span class="ok-txt">Nunca negativo</span>', 'max'],
+    ['Último edital fecha em', null, x => x.ult ? diaMes(x.ult) + '/' + x.ult.slice(2, 4) : '–'],
+  ];
+  const melhor = (f, dir) => { if(!f || !dir || X.length < 2) return null; const v = X.map(f).filter(v => v != null); if(v.length < 2) return null;
+    const b = dir === 'max' ? Math.max(...v) : Math.min(...v); return v.every(x => x === b) ? null : b; };
+  const cab = X.map(x => `<th class="num cmp-col"><span class="cmp-cor" style="background:${x.c.cor}"></span>${x.c.escolhido ? '<span class="cen-star">★</span> ' : ''}${esc(x.c.nome)}
+    ${x.c.rascunho ? '<br><small class="warn-txt">alterações não salvas</small>' : ''}
+    <br>${x.c.aberto ? '<small class="muted">aberto no simulador</small>' : `<button type="button" class="btn-sm cmp-abrir" data-abrir="${esc(x.c.nome)}">Abrir</button>`}</th>`).join('');
+  const corpo = linhas.map(([rot, f, txt, dir, forte]) => { const b = melhor(f, dir);
+    return `<tr class="${forte ? 'cmp-forte' : ''}"><th scope="row">${rot}</th>${X.map(x => { const v = f ? f(x) : null;
+      return `<td class="num mono ${b != null && v === b ? 'cmp-melhor' : ''}">${txt(x)}</td>`; }).join('')}</tr>`; }).join('');
+  const top = X.length > 1 ? [...X].sort((a, b) => b.R.sobra - a.R.sobra)[0] : null;
+  box.innerHTML = `${top ? `<div class="sim-explica" style="margin-bottom:14px">Maior resultado: <b>${esc(top.c.nome)}</b> (${BRL(top.R.sobra)})${esc0 && top !== esc0 ? `, ${BRL(top.R.sobra - esc0.R.sobra)} a mais que o cenário escolhido (${esc(esc0.c.nome)})` : esc0 && top === esc0 ? ', que é o cenário escolhido' : ''}. Em verde, o melhor valor de cada linha.</div>` : ''}
+    <div class="panel"><div class="tbl-wrap"><table class="tbl-auto cmp-tbl"><thead><tr><th></th>${cab}</tr></thead><tbody>${corpo}</tbody></table></div></div>
+    <div class="grid two" style="margin-top:16px">
+      <div class="panel"><h3>Receita acumulada, edital a edital</h3><div class="chart-wrap"><canvas id="chart-cmp-acum"></canvas></div><p class="cover-note">A linha tracejada é o custo total de cada cenário. Quando a receita passa dela, o custo está coberto.</p></div>
+      <div class="panel"><h3>Estandes vendidos por pacote</h3><div class="chart-wrap"><canvas id="chart-cmp-pac"></canvas></div></div>
+    </div>`;
+  const nMax = Math.max(...X.map(x => x.R.rows.length));
+  destroyChart('chart-cmp-acum');
+  new Chart(el('#chart-cmp-acum'), {type:'line',
+    data:{labels:Array.from({length:nMax}, (_, i) => (i+1) + 'º edital'), datasets:[
+      ...X.map(x => ({label:x.c.nome, data:Array.from({length:nMax}, (_, i) => x.R.rows[i] ? x.R.rows[i].acum : null), borderColor:x.c.cor, backgroundColor:x.c.cor, pointRadius:4, tension:.2})),
+      ...X.map(x => ({label:'Custo · ' + x.c.nome, data:Array(nMax).fill(x.R.custo), borderColor:x.c.cor, borderDash:[5,5], borderWidth:1.5, pointRadius:0}))]},
+    options:{maintainAspectRatio:false, plugins:{legend:{position:'bottom', labels:{usePointStyle:true, boxWidth:8, filter:i => !i.text.startsWith('Custo · ')}},
+      tooltip:{callbacks:{label:c => `${c.dataset.label}: ${BRL(c.raw)}`}}}, scales:{y:{ticks:{callback:v => BRL(v)}}}}});
+  destroyChart('chart-cmp-pac');
+  new Chart(el('#chart-cmp-pac'), {type:'bar',
+    data:{labels:X.map(x => x.c.nome), datasets:pk.map(p => ({label:p.nome, data:X.map(x => x.vendPk[p.nome]), backgroundColor:COR_PAC[pacClass(p.nome)] || '#5b7fff', stack:'v', borderRadius:4}))},
+    options:{maintainAspectRatio:false, plugins:{legend:{position:'bottom', labels:{usePointStyle:true, boxWidth:8}}}, scales:{x:{stacked:true, grid:{display:false}}, y:{stacked:true, beginAtZero:true, ticks:{precision:0}}}}});
 }
 
 // ---------- eventos ----------
+function marcarSujo(){ if(P.fonte === 'planilha') P.fonte = 'local'; else if(P.fonte === 'exemplo') P.fonte = 'novo'; }
 function ligar(){
   const ed = el('#prec-editais');
   ed.addEventListener('input', e => {
@@ -258,48 +374,90 @@ function ligar(){
     const L = P.editais[+c.dataset.i], f = t.dataset.f, tr = t.closest('tr');
     if(tr){ const v = L.pk[tr.dataset.k]; v[f] = f === 'reaj' ? Math.round(num(t.value)) : Math.max(0, Math.round(num(t.value))); }
     else L[f] = t.value;
-    if(P.fonte !== 'local'){ P.fonte = 'local'; }
+    marcarSujo();
     atualizar();
   });
   ed.addEventListener('click', e => {
     const b = e.target.closest('button'); if(!b) return;
     if(b.dataset.act === 'add'){ const u = P.editais[P.editais.length-1];
       P.editais.push({nome:(P.editais.length+1) + 'º edital', abre:'', fecha:'', pk:Object.fromEntries(pacotes().map(p => [p.nome, {lib:0, vende:0, reaj:u ? u.pk[p.nome].reaj : 0}]))});
-      P.fonte = 'local'; tudo(); return; }
+      marcarSujo(); tudo(); return; }
     const c = b.closest('.ed-card'); if(!c) return; const i = +c.dataset.i;
     if(b.dataset.act === 'rm'){
       if(!b.dataset.ok){ b.dataset.ok = 1; b.textContent = 'Confirmar remoção'; setTimeout(() => { if(b.isConnected){ delete b.dataset.ok; b.textContent = 'Remover'; } }, 4000); return; }
-      P.editais.splice(i, 1); P.fonte = 'local'; tudo(); return; }
+      P.editais.splice(i, 1); marcarSujo(); tudo(); return; }
     if(b.dataset.act === 'pct'){ const pc = Math.min(100, Math.max(0, num(el('#ed-pc-' + i).value, 80))); const r = calc().rows[i];
       pacotes().forEach(p => { P.editais[i].pk[p.nome].vende = Math.round(r.disp[p.nome]*pc/100); });
-      P.fonte = 'local'; tudo(); }
+      marcarSujo(); tudo(); }
   });
   el('#prec-outros').addEventListener('change', e => { P.incluirOutros = e.target.checked; atualizar(); });
-  el('#prec-reset').addEventListener('click', () => {
-    const b = el('#prec-reset');
-    if(!b.dataset.ok){ b.dataset.ok = 1; b.textContent = 'Confirmar: descartar alterações'; setTimeout(() => { delete b.dataset.ok; b.textContent = '↺ Descartar alterações'; }, 4000); return; }
-    delete b.dataset.ok; b.textContent = '↺ Descartar alterações';
-    P = normalizar(estadoDaPlanilha()); tudo(); });
+  el('#cmp-outros').addEventListener('change', e => { P.incluirOutros = e.target.checked; atualizar(); });
+  const confirmar = (b, txt, ok) => { if(!b.dataset.ok){ b.dataset.ok = 1; b.dataset.txt = b.textContent; b.textContent = txt;
+      setTimeout(() => { if(b.dataset.ok){ delete b.dataset.ok; b.textContent = b.dataset.txt; } }, 4000); return; }
+    delete b.dataset.ok; b.textContent = b.dataset.txt; ok(); };
+  const voltarAoSalvo = () => { const C = cenariosSalvos();
+    P = normalizar(estadoDoCenario(C.find(c => c.nome === P.cen) || cenarioEscolhido(), P.incluirOutros)); if(P.cen) lsSet(LS_CEN, P.cen); tudo(); };
+  el('#prec-reset').addEventListener('click', e => confirmar(e.currentTarget, 'Confirmar: descartar alterações', voltarAoSalvo));
+  const gravar = async (op, ok) => { const m = el('#cen-msg'); m.textContent = 'Salvando…';
+    els('#cen-bar button, #prec-salvar').forEach(b => b.disabled = true);
+    try{ await salvarDado(op); ativar('precificacao'); msgCen(`<span class="ok-txt">${ok}</span>`); return true; }
+    catch(err){ msgCen(`<span class="neg">${esc(err.message)}</span>`); return false; }
+    finally { els('#cen-bar button, #prec-salvar').forEach(b => b.disabled = false); } };
   el('#prec-salvar').addEventListener('click', async () => {
-    const b = el('#prec-salvar'), m = el('#prec-copiado');
+    const nome = (P.nome || '').trim();
+    if(!nome){ msgCen('<span class="neg">Dê um nome ao cenário antes de salvar.</span>'); el('#cen-nome').focus(); return; }
+    if(nome !== P.cen && cenariosSalvos().some(c => c.nome === nome)){ msgCen(`<span class="neg">Já existe um cenário chamado “${esc(nome)}”. Escolha outro nome.</span>`); el('#cen-nome').focus(); return; }
+    if(!P.editais.length){ msgCen('<span class="neg">O cenário precisa de pelo menos um edital.</span>'); return; }
     const semNome = P.editais.findIndex(e => !e.nome.trim());
-    if(semNome >= 0){ m.innerHTML = `<span class="neg">Dê um nome ao ${semNome + 1}º edital antes de salvar.</span>`; return; }
-    const nomes = P.editais.map(e => e.nome.trim()); if(new Set(nomes).size !== nomes.length){ m.innerHTML = '<span class="neg">Dois editais estão com o mesmo nome. Use nomes diferentes.</span>'; return; }
-    b.disabled = true; m.textContent = 'Salvando…';
-    try{ await salvarDado({t:'editais', lista:JSON.parse(JSON.stringify(P.editais.map(e => ({...e, nome:e.nome.trim()}))))});
-      ativar('precificacao'); el('#prec-copiado').innerHTML = '<span class="ok-txt">Editais salvos.</span>'; }
-    catch(err){ m.innerHTML = `<span class="neg">${esc(err.message)}</span>`; }
-    finally { b.disabled = false; }
+    if(semNome >= 0){ msgCen(`<span class="neg">Dê um nome ao ${semNome + 1}º edital antes de salvar.</span>`); return; }
+    const nomes = P.editais.map(e => e.nome.trim()); if(new Set(nomes).size !== nomes.length){ msgCen('<span class="neg">Dois editais estão com o mesmo nome. Use nomes diferentes.</span>'); return; }
+    const d = new Date(), z = n => String(n).padStart(2, '0');
+    const c = {nome, autor:P.autor || usuarioAtual(), escolhido:P.escolhido || !cenariosSalvos().some(x => x.nome !== P.cen),
+      atualizado:`${z(d.getDate())}/${z(d.getMonth()+1)}/${d.getFullYear()} ${z(d.getHours())}:${z(d.getMinutes())}`,
+      editais:clone(P.editais.map(e => ({...e, nome:e.nome.trim()})))};
+    const antes = lsGet(LS_CEN); lsSet(LS_CEN, nome);
+    if(!await gravar({t:'cenario_salvar', cenario:c, nomeAntigo:P.cen}, `Cenário “${esc(nome)}” salvo.`)) lsSet(LS_CEN, antes || '');
   });
+  el('#cen-sel').addEventListener('change', e => { if(!abrirCenario(e.target.value)) e.target.value = P.cen || ''; });
+  el('#cen-nome').addEventListener('input', e => { P.nome = e.target.value; marcarSujo(); atualizar(); });
+  el('#cen-novo').addEventListener('click', () => {
+    if(sujo()){ msgCen('<span class="neg">Este cenário tem alterações não salvas. Salve, use Duplicar ou descarte antes de criar outro.</span>'); return; }
+    P = normalizar({cen:null, nome:nomeLivre('Cenário ' + (cenariosSalvos().length + 1)), autor:usuarioAtual(), escolhido:false, editais:exemplo(), incluirOutros:P.incluirOutros, fonte:'novo'});
+    tudo(); el('#cen-nome').select(); msgCen('Cenário novo criado. Preencha os editais e clique em <b>Salvar cenário novo</b>.'); });
+  el('#cen-dup').addEventListener('click', () => {
+    const tinha = sujo() && P.cen, orig = P.nome;
+    P = normalizar({cen:null, nome:nomeLivre('Cópia de ' + (orig || 'cenário')), autor:usuarioAtual(), escolhido:false, editais:clone(P.editais), incluirOutros:P.incluirOutros, fonte:'novo'});
+    tudo(); el('#cen-nome').select();
+    msgCen(tinha ? `Cópia criada com as suas alterações. “${esc(orig)}” continua como estava salvo.` : 'Cópia criada. Mude o que quiser e clique em <b>Salvar cenário novo</b>.'); });
+  el('#cen-del').addEventListener('click', e => {
+    if(!P.cen){ voltarAoSalvo(); msgCen('Cenário novo descartado.'); return; }
+    const nome = P.cen;
+    confirmar(e.currentTarget, `Confirmar: excluir “${nome}”`, async () => {
+      const resto = cenariosSalvos().filter(c => c.nome !== nome); const prox = resto.find(c => c.escolhido) || resto[0];
+      lsSet(LS_CEN, prox ? prox.nome : '');
+      if(!await gravar({t:'cenario_excluir', nome}, `Cenário “${esc(nome)}” excluído.`)) return;
+      if(P.cen === nome){ P = normalizar(estadoDoCenario(prox, P.incluirOutros)); tudo(); }
+      if(prox && !resto.some(c => c.escolhido)) await gravar({t:'cenario_escolher', nome:prox.nome}, `Cenário “${esc(nome)}” excluído. “${esc(prox.nome)}” agora é o escolhido.`);
+    }); });
+  el('#cen-escolher').addEventListener('click', async () => {
+    if(sujo()){ msgCen('<span class="neg">Salve as alterações antes de marcar este cenário como escolhido.</span>'); return; }
+    await gravar({t:'cenario_escolher', nome:P.cen}, `“${esc(P.cen)}” agora é o cenário escolhido.`); });
+  el('#cmp-chips').addEventListener('change', e => { const n = e.target.dataset.n; if(n == null) return;
+    const o = ocultos(); if(e.target.checked) o.delete(n); else o.add(n); lsSet(LS_OCULTOS, JSON.stringify([...o])); comparar(); });
+  el('#cmp-conteudo').addEventListener('click', e => { const b = e.target.closest('[data-abrir]'); if(b) abrirCenario(b.dataset.abrir); });
 }
 
 let ligado = false;
 window.initPrecificacao = function(){
   if(!DATA || !DATA.parametros) return;
-  SIG = JSON.stringify({e:DATA.editais || null, p:pacotes().map(p => p.nome)});
+  SIG = JSON.stringify({c:cenariosSalvos(), p:pacotes().map(p => p.nome)});
   let st = null;
-  try{ const raw = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); if(raw && raw.sig === SIG && raw.estado) st = raw.estado; }catch(_){}
+  try{ const raw = JSON.parse(lsGet(LS_KEY) || 'null'); if(raw && raw.sig === SIG && raw.estado && raw.estado.fonte) st = raw.estado; }catch(_){}
+  if(st && st.cen && !cenariosSalvos().some(c => c.nome === st.cen)) st = null;
   P = normalizar(st || estadoDaPlanilha());
+  // dados de um cenário salvo (escolhido, autor, data) sempre vêm da planilha
+  const cs = P.cen && cenariosSalvos().find(c => c.nome === P.cen);
+  if(cs){ P.escolhido = !!cs.escolhido; P.autor = cs.autor || P.autor; P.atualizado = cs.atualizado || ''; }
   if(!ligado){ ligar(); ligado = true; }
   tudo();
 };

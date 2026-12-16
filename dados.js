@@ -74,14 +74,44 @@ async function executar(op){
       d.push(['Parâmetros', 'C7:C8', [[op.data_evento_1 || ''], [op.data_evento_2 || '']]]);
       d.push(['Parâmetros', 'C13:C15', [[op.pct_pago_contratacao], ["'" + mesTxt(op.mes_parcela_1)], ["'" + mesTxt(op.mes_parcela_2)]]]);
       return escrever(d); }
-    case 'editais': {
-      await limpar('Editais', ['A2:G300']);
-      const linhas = [];
-      op.lista.forEach(e => Object.entries(e.pk).forEach(([pac, v]) => linhas.push([e.nome, e.abre || '', e.fecha || '', pac, v.lib, v.vende, v.reaj])));
-      if(linhas.length) await escrever([['Editais', `A2:G${linhas.length + 1}`, linhas]]);
-      return; }
+    case 'cenario_salvar': case 'cenario_excluir': case 'cenario_escolher': return gravarCenarios(op);
   }
   throw new Error('Operação desconhecida.');
+}
+
+// ---------- cenários de editais (aba Editais, colunas A:K) ----------
+const CEN_PADRAO = 'Cenário 1';
+const serialParaIso = v => { if(typeof v !== 'number') return String(v ?? '');
+  const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000); return d.toISOString().slice(0, 10); };
+const agoraTxt = () => { const d = new Date(), z = n => String(n).padStart(2, '0');
+  return `${z(d.getDate())}/${z(d.getMonth()+1)}/${d.getFullYear()} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+window.usuarioAtual = () => { try { return (JSON.parse(sessionStorage.getItem('feira_user') || '{}').email) || ''; } catch(_) { return ''; } };
+const linhasCenario = (c) => { const out = [];
+  c.editais.forEach(e => Object.entries(e.pk).forEach(([pac, v]) => out.push([e.nome, e.abre || '', e.fecha || '', pac, v.lib, v.vende, v.reaj, c.nome, c.autor || '', c.escolhido ? 'sim' : '', "'" + (c.atualizado || '')]))); return out; };
+async function gravarCenarios(op){
+  // lê a aba como está agora (outra pessoa pode ter salvo outro cenário) e troca só o que mudou
+  const atuais = (await ler('Editais', 'A2:K2000')).filter(r => r && String(r[0] ?? '').trim() && String(r[3] ?? '').trim())
+    .map(r => { const x = Array.from({length:11}, (_, i) => r[i] ?? '');
+      x[1] = serialParaIso(x[1]); x[2] = serialParaIso(x[2]); x[7] = String(x[7]).trim() || CEN_PADRAO;
+      if(x[10] !== '') x[10] = "'" + String(x[10]); return x; });
+  const nomes = new Set(atuais.map(r => r[7]));
+  let linhas = atuais;
+  if(op.t === 'cenario_salvar'){
+    const c = op.cenario;
+    if(c.nome !== op.nomeAntigo && nomes.has(c.nome)) throw new Error(`Já existe um cenário chamado “${c.nome}”. Escolha outro nome.`);
+    linhas = linhas.filter(r => r[7] !== op.nomeAntigo && r[7] !== c.nome);
+    if(c.escolhido) linhas.forEach(r => { r[9] = ''; });
+    linhas = linhas.concat(linhasCenario(c));
+  } else if(op.t === 'cenario_excluir'){
+    linhas = linhas.filter(r => r[7] !== op.nome);
+  } else if(op.t === 'cenario_escolher'){
+    if(!nomes.has(op.nome)) throw new Error('Esse cenário não está mais na planilha. Clique em “Atualizar dados”.');
+    linhas.forEach(r => { r[9] = r[7] === op.nome ? 'sim' : ''; });
+  }
+  await limpar('Editais', ['A2:K2000']);
+  const d = [['Editais', 'H1:K1', [['Cenário', 'Criado por', 'Escolhido', 'Atualizado em']]]];
+  if(linhas.length) d.push(['Editais', `A2:K${linhas.length + 1}`, linhas]);
+  await escrever(d);
 }
 
 // aplica a alteração nos dados que estão na tela
@@ -98,7 +128,16 @@ function aplicar(op){
       (op.pacotes || []).forEach(p => { const x = D.parametros.pacotes.find(q => q.nome === p.nome); if(x) Object.assign(x, p); });
       ['data_evento_1','data_evento_2','pct_pago_contratacao','mes_parcela_1','mes_parcela_2'].forEach(k => { D.parametros[k] = op[k]; });
       break; }
-    case 'editais': D.editais = JSON.parse(JSON.stringify(op.lista)); break;
+    case 'cenario_salvar': case 'cenario_excluir': case 'cenario_escolher': {
+      let C = (D.cenarios || []).slice();
+      if(op.t === 'cenario_salvar'){ const c = JSON.parse(JSON.stringify(op.cenario));
+        const i = C.findIndex(x => x.nome === op.nomeAntigo);
+        if(c.escolhido) C.forEach(x => { x.escolhido = false; });
+        if(i >= 0) C[i] = c; else C.push(c); }
+      if(op.t === 'cenario_excluir') C = C.filter(x => x.nome !== op.nome);
+      if(op.t === 'cenario_escolher') C.forEach(x => { x.escolhido = x.nome === op.nome; });
+      D.cenarios = C; const e = C.find(x => x.escolhido) || C[0]; D.editais = e ? e.editais : [];
+      break; }
   }
 }
 

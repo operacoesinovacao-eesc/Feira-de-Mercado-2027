@@ -52,6 +52,8 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
 
   aside{background:linear-gradient(180deg,#0e173a,#080f28);border-right:1px solid var(--border);padding:22px 14px;position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;scrollbar-width:none}
   aside::-webkit-scrollbar{display:none}
+  select option{background:#131c3d;color:#e8ecf8}
+  :root{color-scheme:dark}
   *{scrollbar-width:thin;scrollbar-color:#2c3768 transparent}
   ::-webkit-scrollbar{width:8px;height:8px} ::-webkit-scrollbar-track{background:transparent}
   ::-webkit-scrollbar-thumb{background:#2c3768;border-radius:8px} ::-webkit-scrollbar-thumb:hover{background:#3b4a8a}
@@ -1373,10 +1375,14 @@ function renderEmpresas(){
     kpi('A Receber', BRL(totAReceber), 'Parcelas com data ainda futura', totAReceber>0?'warn':'ok'),
   ].join('');
 
-  const pacotes = [...new Set(DATA.vendas.map(v=>v.pacote))].filter(Boolean);
-  const ejs = [...new Set(DATA.vendas.map(v=>v.ej))].filter(Boolean);
-  el('#filter-pac').innerHTML = '<option value="">Todos os pacotes</option>' + pacotes.map(p=>`<option>${p}</option>`).join('');
-  el('#filter-ej').innerHTML = '<option value="">Todas as EJs</option>' + ejs.map(p=>`<option>${p}</option>`).join('');
+  // opções dos filtros: o que está cadastrado em Parâmetros + o que aparece nas vendas
+  const pacotes = [...new Set([...(DATA.parametros.pacotes||[]).filter(p=>p.cotas_totais>0).map(p=>p.nome), ...DATA.vendas.map(v=>v.pacote)])].filter(Boolean);
+  const ejs = [...new Set([...(DATA.parametros.ejs||[]), ...DATA.vendas.map(v=>v.ej)])].filter(Boolean);
+  const opc = (id, rot, lista) => { const s = el(id), atual = s.value;
+    s.innerHTML = `<option value="">${rot}</option>` + lista.map(p=>`<option>${escH(p)}</option>`).join('');
+    if(lista.includes(atual)) s.value = atual; };
+  opc('#filter-pac', 'Todos os pacotes', pacotes);
+  opc('#filter-ej', 'Todas as EJs', ejs);
 
   function apply(){
     const q = el('#filter-emp').value.toLowerCase().trim();
@@ -1410,7 +1416,7 @@ function renderEmpresas(){
     el('#t-areceber').textContent = BRL(fv - fr);
     el('#t-pct').textContent = fv?PCT(fr/fv):'—';
   }
-  ['#filter-emp','#filter-pac','#filter-ej','#filter-st'].forEach(s=>{const e=el(s);e.replaceWith(e.cloneNode(true))});
+  ['#filter-emp','#filter-pac','#filter-ej','#filter-st'].forEach(s=>{const e=el(s), v=e.value, c=e.cloneNode(true); e.replaceWith(c); c.value=v;});
   ['#filter-emp','#filter-pac','#filter-ej','#filter-st'].forEach(s=>{el(s).addEventListener('input', apply); el(s).addEventListener('change', apply);});
   apply();
 }

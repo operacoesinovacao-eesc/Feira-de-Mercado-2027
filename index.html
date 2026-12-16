@@ -217,6 +217,30 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
   .neg{color:var(--danger)}
   .warn-txt{color:var(--warn)}
   .muted{color:var(--muted)}
+  .cen-bar{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:12px 16px;margin-bottom:14px}
+  .cen-linha{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .cen-campo{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px}
+  .cen-campo select{min-width:220px;max-width:320px;background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+  .cen-star{margin-right:8px}
+  .cen-nome-campo{flex:1;min-width:200px}
+  .cen-nome-campo input{flex:1;font-weight:600}
+  .cen-acoes{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  a.btn-sm{text-decoration:none;display:inline-block}
+  .cen-cmp{border-color:var(--accent) !important;color:var(--accent) !important;font-weight:600}
+  .cen-sub{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px;min-height:16px}
+  .cen-star{color:var(--gold);font-weight:700}
+  .cen-msg{font-size:12.5px}
+  .cmp-filtro{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .cmp-chips{display:flex;gap:8px;flex-wrap:wrap}
+  .cmp-chip{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:5px 12px 5px 8px;font-size:12.5px;cursor:pointer}
+  .cmp-cor{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
+  .cmp-check{font-size:12.5px;display:flex;align-items:center;gap:8px}
+  .cmp-tbl th[scope=row]{text-align:left;color:var(--muted);font-weight:500;white-space:nowrap}
+  .cmp-tbl thead th.cmp-col{text-transform:none;letter-spacing:0;font-size:13px;color:var(--text);vertical-align:bottom;min-width:150px;white-space:normal;line-height:1.5}
+  .cmp-tbl td{vertical-align:top;line-height:1.4}
+  .cmp-tbl td.cmp-melhor{background:rgba(0,217,181,.10);color:var(--ok)}
+  .cmp-tbl tr.cmp-forte td,.cmp-tbl tr.cmp-forte th{font-size:14.5px;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
+  .cmp-abrir{margin-top:6px;padding:3px 10px}
   .prec-avisos{display:flex;flex-wrap:wrap;gap:8px;margin:-8px 0 18px}
   .ed-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0 10px}
   .ed-head h2{font-size:18px;margin:0}
@@ -346,6 +370,7 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
     <nav>
       <a href="#visao-geral" class="active" data-tab="visao-geral"><span class="icon">■</span> Visão Geral</a>
       <a href="#precificacao" data-tab="precificacao"><span class="icon">◆</span> Simular editais</a>
+      <a href="#cenarios" data-tab="cenarios"><span class="icon">⇆</span> Comparar cenários</a>
       <a href="#config" data-tab="config"><span class="icon">✎</span> Pacotes e evento</a>
       <a href="#empresas" data-tab="empresas"><span class="icon">◉</span> Vendas</a>
       <a href="#fluxo" data-tab="fluxo"><span class="icon">≈</span> Fluxo de Caixa</a>
@@ -479,13 +504,36 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
       </div>
     </section>
 
+    <section id="cenarios">
+      <div class="sim-explica">Cada cenário é uma forma diferente de dividir os editais: quantos estandes liberar, quantos vender e com que reajuste. Crie e edite cenários em <a href="#precificacao" onclick="ativar('precificacao');return false;">Simular editais</a>. Aqui eles aparecem lado a lado para decidir qual seguir. O <b>★ escolhido</b> é o plano que vocês decidiram seguir.</div>
+      <div class="cmp-filtro">
+        <div class="cmp-chips" id="cmp-chips"></div>
+        <label class="prec-check cmp-check"><input type="checkbox" id="cmp-outros"> Incluir os outros gastos do evento no custo</label>
+      </div>
+      <div id="cmp-conteudo"></div>
+    </section>
+
     <section id="precificacao">
+      <div class="cen-bar" id="cen-bar">
+        <div class="cen-linha">
+          <label class="cen-campo">Cenário <select id="cen-sel" aria-label="Escolher cenário"></select></label>
+          <label class="cen-campo cen-nome-campo">Nome <input id="cen-nome" maxlength="40" placeholder="Nome do cenário" aria-label="Nome do cenário"></label>
+          <div class="cen-acoes">
+            <button type="button" class="btn-sm" id="cen-escolher" title="Marcar como o plano que vamos seguir">☆ Marcar como escolhido</button>
+            <button type="button" class="btn-sm" id="cen-novo">+ Novo</button>
+            <button type="button" class="btn-sm" id="cen-dup" title="Cria um cenário novo a partir deste, com as alterações que você fez">Duplicar</button>
+            <button type="button" class="btn-sm danger" id="cen-del">Excluir</button>
+            <a href="#cenarios" class="btn-sm cen-cmp" id="cen-cmp" onclick="ativar('cenarios');return false;">Comparar cenários →</a>
+          </div>
+        </div>
+        <div class="cen-sub"><span id="cen-info" class="muted"></span><span id="cen-msg" class="cen-msg" aria-live="polite"></span></div>
+      </div>
       <div class="sim-explica" id="prec-fonte"></div>
       <div class="kpi-grid" id="kpis-prec"></div>
       <div class="prec-avisos" id="prec-avisos"></div>
 
       <div class="ed-head"><h2>Editais</h2>
-        <div class="ed-acoes"><button type="button" class="btn-sm" id="prec-reset">↺ Descartar alterações</button><button type="button" class="btn-sm" id="prec-salvar">Salvar editais</button></div></div>
+        <div class="ed-acoes"><button type="button" class="btn-sm" id="prec-reset">↺ Descartar alterações</button><button type="button" class="btn-sm" id="prec-salvar">Salvar cenário</button></div></div>
       <p class="cover-note" id="prec-copiado" aria-live="polite" style="margin:-4px 0 12px"></p>
       <p class="cover-note" style="margin:-4px 0 14px">“Libera” são os estandes abertos neste edital. O que não vender passa para o próximo. O reajuste é somado ao preço de tabela do pacote.</p>
       <div class="prec-resumo" id="prec-resumo" aria-live="polite"></div>
@@ -756,6 +804,7 @@ const TITLES = {
   'empresas':['Vendas','Lance, edite e acompanhe cada venda e as parcelas'],
   'fluxo':['Fluxo de Caixa','Entradas e saídas mês a mês'],
   'precificacao':['Simular editais','Quantos estandes liberar em cada edital, a que preço, e o resultado projetado'],
+  'cenarios':['Comparar cenários','Os cenários de editais lado a lado, para decidir qual seguir'],
   'simulador':['Simulador de Cenários','Projete o resultado para eventos futuros'],
   'gastos':['Gastos','Por empresa e por mês, pagos e a pagar'],
   'lancar':['Lançar gastos','Registre os gastos reais e os pagamentos feitos'],
@@ -770,7 +819,7 @@ function ativar(tab){
   atualizarLinkPlanilha();
 }
 // Botão "Abrir planilha": abre a aba da planilha que corresponde à tela atual
-const ABA_DA_TELA = {config:'Parâmetros', empresas:'Vendas', fluxo:'Fluxo de Caixa', precificacao:'Editais', gastos:'Gastos', lancar:'Gastos'};
+const ABA_DA_TELA = {config:'Parâmetros', empresas:'Vendas', fluxo:'Fluxo de Caixa', precificacao:'Editais', cenarios:'Editais', gastos:'Gastos', lancar:'Gastos'};
 let GIDS = {};
 function atualizarLinkPlanilha(){
   const b = el('#btn-planilha'); if(!b) return;
@@ -901,10 +950,10 @@ function renderizarTudo(){
 // ============================================================
 // Lê uma aba pela API do Google Sheets, com a conta de quem está logado.
 // Devolve {"B23": valor, ...}; datas viram "Date(a,m,d)" (mesmo formato de antes).
-async function fetchGvizSheet(sheetName){
+async function fetchGvizSheet(sheetName, faixa = 'A1:Z500'){
   const t = await obterToken();
   const campos = 'sheets(data(startRow,startColumn,rowData(values(effectiveValue,effectiveFormat/numberFormat/type))))';
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(CFG.SHEET_ID)}?includeGridData=true&ranges=${encodeURIComponent(`'${sheetName}'!A1:Z500`)}&fields=${encodeURIComponent(campos)}`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(CFG.SHEET_ID)}?includeGridData=true&ranges=${encodeURIComponent(`'${sheetName}'!${faixa}`)}&fields=${encodeURIComponent(campos)}`;
   const r = await fetch(url, {headers:{Authorization:'Bearer ' + t}});
   if(!r.ok){
     const j = await r.json().catch(() => ({})), m = (j.error && j.error.message) || '';
@@ -943,7 +992,7 @@ async function buscarNoSheets(){
   ]);
   // Aba "Editais" é opcional: se não existir, a Precificação usa um exemplo
   let editaisCells = null;
-  try { editaisCells = await fetchGvizSheet('Editais'); } catch(_) {}
+  try { editaisCells = await fetchGvizSheet('Editais', 'A1:K2000'); } catch(_) {}
   let gastosCells = null;
   try { gastosCells = await fetchGvizSheet('Gastos'); } catch(_) {}
   carregarGids();
@@ -1140,23 +1189,33 @@ async function buscarNoSheets(){
     faturamento_maximo_tabela: parametros.pacotes.reduce((s,p)=>s+p.faturamento_maximo, 0),
   };
 
-  // ===== EDITAIS (A Edital, B Abre, C Fecha, D Pacote, E Libera, F Espera vender, G Reajuste R$) =====
-  const editais = [];
+  // ===== EDITAIS (A Edital, B Abre, C Fecha, D Pacote, E Libera, F Espera vender, G Reajuste R$,
+  //                H Cenário, I Criado por, J Escolhido, K Atualizado em) =====
+  // Cada cenário é um conjunto de editais. Linhas sem cenário (planilhas antigas) viram o "Cenário 1".
+  const cenarios = [];
   if(editaisCells){
     const iso = v => { const d = parseDate(v); return d ? `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` : ''; };
-    for(let r=2; r<=300; r++){
+    for(let r=2; r<=2000; r++){
       const nome = editaisCells['A'+r], pac = editaisCells['D'+r];
       if(!nome || !pac) continue;
+      const cn = String(editaisCells['H'+r] ?? '').trim() || 'Cenário 1';
+      let c = cenarios.find(x => x.nome === cn);
+      if(!c){ c = {nome:cn, autor:'', escolhido:false, atualizado:'', editais:[]}; cenarios.push(c); }
+      if(editaisCells['I'+r]) c.autor = String(editaisCells['I'+r]).trim();
+      if(/^(sim|x|true|1|★)$/i.test(String(editaisCells['J'+r] ?? '').trim())) c.escolhido = true;
+      if(editaisCells['K'+r]) c.atualizado = String(editaisCells['K'+r]).trim();
       const n = String(nome).trim();
-      let e = editais.find(x => x.nome === n);
-      if(!e){ e = {nome:n, abre:iso(editaisCells['B'+r]), fecha:iso(editaisCells['C'+r]), pk:{}}; editais.push(e); }
+      let e = c.editais.find(x => x.nome === n);
+      if(!e){ e = {nome:n, abre:iso(editaisCells['B'+r]), fecha:iso(editaisCells['C'+r]), pk:{}}; c.editais.push(e); }
       e.pk[String(pac).trim()] = {lib:toNum(editaisCells['E'+r]), vende:toNum(editaisCells['F'+r]), reaj:toNum(editaisCells['G'+r])};
     }
   }
+  const cenEscolhido = cenarios.find(c => c.escolhido) || cenarios[0];
+  const editais = cenEscolhido ? cenEscolhido.editais : [];
 
   return {
     gerado_em: new Date().toISOString(),
-    editais,
+    editais, cenarios,
     lancamentos: gastosCells ? lerLancamentos(gastosCells) : [],
     gastos_referencia: params['C31'] ? String(params['C31']) : '',
     parametros, kpis, vendas: vendasArr,

@@ -34,7 +34,7 @@ window.FEIRA_CONFIG = {
   // -----------------------------------------------------------
   // Domínio(s) com acesso liberado. Aceita lista:
   // ["eescjr.com.br", "dominio-da-producao.com.br"]
-  ALLOWED_DOMAIN: ["eescjr.com.br", "producaojr.com"],
+  ALLOWED_DOMAIN: ["eescjr.com.br", "producaojr.com", "gmail.com"],
 
   // Emails liberados um a um (ex.: pessoal da Produção Jr., que não faz
   // parte da organização Google da EESC jr.). Cada email daqui também

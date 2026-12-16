@@ -235,6 +235,7 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
   .cmp-chip{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:5px 12px 5px 8px;font-size:12.5px;cursor:pointer}
   .cmp-cor{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
   .cmp-check{font-size:12.5px;display:flex;align-items:center;gap:8px}
+  .cmp-dir{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
   table.cmp-tbl{width:auto}
   .cmp-panel{width:fit-content;max-width:100%}
   .cmp-wrap{max-width:100%}
@@ -512,8 +513,12 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
       <div class="sim-explica">Cada cenário é uma forma diferente de dividir os editais: quantos estandes liberar, quantos vender e com que reajuste. Crie e edite cenários em <a href="#precificacao" onclick="ativar('precificacao');return false;">Simular editais</a>. Aqui eles aparecem lado a lado para decidir qual seguir. O <b>★ escolhido</b> é o plano que vocês decidiram seguir.</div>
       <div class="cmp-filtro">
         <div class="cmp-chips" id="cmp-chips"></div>
-        <label class="prec-check cmp-check"><input type="checkbox" id="cmp-outros"> Incluir os outros gastos do evento no custo</label>
+        <div class="cmp-dir">
+          <label class="prec-check cmp-check"><input type="checkbox" id="cmp-outros"> Incluir os outros gastos do evento no custo</label>
+          <button type="button" class="btn-sm primary" id="cmp-pdf" onclick="exportarPdfCenarios()" title="Gera um PDF com os cenários marcados">⬇ Exportar PDF</button>
+        </div>
       </div>
+      <p class="cover-note" id="cmp-pdf-msg" aria-live="polite" style="margin:-6px 0 12px;text-align:right"></p>
       <div id="cmp-conteudo"></div>
     </section>
 

@@ -303,6 +303,21 @@ function listaComparar(){
   }
   return L;
 }
+function analisar(L){
+  const pk = pacotes();
+  return L.map(c => { const S = {editais:normalizar({editais:c.editais}).editais, incluirOutros:P.incluirOutros, parcelas:P.parcelas};
+    const R = calc(S), M = mensal(R, S); const pior = M.lin.reduce((a, x) => x.ac < a.ac ? x : a, {ac:0, m:''});
+    const vendPk = {}, recPk = {}; pk.forEach(p => { vendPk[p.nome] = R.rows.reduce((t, r) => t + r.vend[p.nome], 0); recPk[p.nome] = R.rows.reduce((t, r) => t + r.vend[p.nome]*r.preco[p.nome], 0); });
+    const ult = [...S.editais].reverse().find(e => e.fecha);
+    return {c, S, R, M, pior, temMes:M.lin.length > 0 && !M.semData, vendPk, recPk, semVender:R.totPl - R.vendT, ult:ult ? ult.fecha : ''}; });
+}
+// dados para o relatório em PDF (relatorio.js): os cenários marcados na tela de comparação
+window.dadosRelatorioCenarios = function(){
+  if(!P) return null;
+  const oc = ocultos(), L = listaComparar().map((c, i) => ({...c, idx:i})).filter(c => !oc.has(c.nome));
+  return {X:analisar(L), pk:pacotes(), incluirOutros:P.incluirOutros, parcelas:P.parcelas, outros:calc().outros,
+    fmt:{BRL, pctTxt, mesNome, diaMes, pacClass, esc}};
+};
 function ocultos(){ try{ return new Set(JSON.parse(lsGet(LS_OCULTOS) || '[]')); }catch(_){ return new Set(); } }
 function comparar(){
   const box = el('#cmp-conteudo'); if(!box) return;
@@ -312,12 +327,7 @@ function comparar(){
   const L = todos.map((c, i) => ({...c, cor:CORES[i % CORES.length]})).filter(c => !oc.has(c.nome));
   if(!todos.length){ box.innerHTML = '<p class="muted">Ainda não há cenários salvos. Monte um em <a href="#precificacao" onclick="ativar(\'precificacao\');return false;">Simular editais</a>.</p>'; return; }
   if(!L.length){ box.innerHTML = '<p class="muted">Marque pelo menos um cenário acima.</p>'; return; }
-  const pk = pacotes();
-  const X = L.map(c => { const S = {editais:normalizar({editais:c.editais}).editais, incluirOutros:P.incluirOutros, parcelas:P.parcelas};
-    const R = calc(S), M = mensal(R, S); const pior = M.lin.reduce((a, x) => x.ac < a.ac ? x : a, {ac:0, m:''});
-    const vendPk = {}, recPk = {}; pk.forEach(p => { vendPk[p.nome] = R.rows.reduce((t, r) => t + r.vend[p.nome], 0); recPk[p.nome] = R.rows.reduce((t, r) => t + r.vend[p.nome]*r.preco[p.nome], 0); });
-    const ult = [...S.editais].reverse().find(e => e.fecha);
-    return {c, S, R, pior, temMes:M.lin.length > 0 && !M.semData, vendPk, recPk, semVender:R.totPl - R.vendT, ult:ult ? ult.fecha : ''}; });
+  const pk = pacotes(), X = analisar(L);
   const esc0 = X.find(x => x.c.escolhido);
   // linhas da tabela: [rótulo, valor numérico p/ destacar, texto, melhor ('max'|'min'|null), nota]
   const linhas = [
@@ -460,5 +470,234 @@ window.initPrecificacao = function(){
   if(cs){ P.escolhido = !!cs.escolhido; P.autor = cs.autor || P.autor; P.atualizado = cs.atualizado || ''; }
   if(!ligado){ ligar(); ligado = true; }
   tudo();
+};
+})();
+
+// ===== RELATÓRIO EM PDF (relatorio.js) =====
+// ============================================================
+// RELATÓRIO EM PDF — comparação dos cenários de editais.
+// Monta um documento A4 deitado (fundo branco, pronto para imprimir)
+// com os cenários marcados na tela "Comparar cenários" e abre a janela
+// de impressão do navegador, onde se escolhe "Salvar como PDF".
+// ============================================================
+(function(){
+const CORES = ['#3d63f0','#00a88c','#e0a400','#e5485a','#8a5cf0','#1aa3d9','#f07f1a','#5aa04a'];
+const COR_PAC = {bronze:'#c07a3c', prata:'#8f9bb0', ouro:'#e0b020'};
+const TXT = '#1d2433', MUTED = '#6b7489', GRID = '#e8ebf2';
+
+// gráfico Chart.js desenhado fora da tela e devolvido como imagem
+function grafico(cfg, w, h){
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  cfg.options = Object.assign({responsive:false, maintainAspectRatio:false, animation:false, devicePixelRatio:2.5}, cfg.options || {});
+  const ch = new Chart(cv.getContext('2d'), cfg);
+  const url = ch.toBase64Image('image/png'); ch.destroy(); return url;
+}
+const fonte = {family:"'Inter','Segoe UI',Arial,sans-serif", size:11};
+const legenda = {position:'bottom', labels:{color:TXT, usePointStyle:true, pointStyle:'circle', boxWidth:7, boxHeight:7, padding:12, font:fonte}};
+const eixo = (extra = {}) => { const e = Object.assign({ticks:{color:MUTED, font:fonte}, grid:{color:GRID}, border:{color:GRID}}, extra);
+  e.ticks = Object.assign({maxRotation:0, autoSkipPadding:10}, e.ticks); return e; };
+
+window.gerarHtmlRelatorio = function(){
+  const D = window.dadosRelatorioCenarios && window.dadosRelatorioCenarios();
+  if(!D || !D.X.length) return null;
+  const {X, pk} = D, {BRL, pctTxt, mesNome, diaMes, pacClass, esc} = D.fmt;
+  X.forEach(x => { x.cor = CORES[(x.c.idx ?? 0) % CORES.length]; });
+  const esc0 = X.find(x => x.c.escolhido);
+  const top = [...X].sort((a, b) => b.R.sobra - a.R.sobra)[0];
+  const nomeEd = (r, i) => r.L.nome || (i + 1) + 'º edital';
+  const agora = new Date(), z = n => String(n).padStart(2, '0');
+  const quando = `${z(agora.getDate())}/${z(agora.getMonth()+1)}/${agora.getFullYear()} ${z(agora.getHours())}:${z(agora.getMinutes())}`;
+  const quem = (window.usuarioAtual && window.usuarioAtual()) || '';
+  const dt = s => s ? diaMes(s) + '/' + s.slice(2, 4) : '';
+  Chart.defaults.color = TXT;
+  try {
+
+  // ---------- gráficos ----------
+  const gResultado = grafico({type:'bar',
+    data:{labels:X.map(x => (x.c.escolhido ? '★ ' : '') + x.c.nome), datasets:[{data:X.map(x => x.R.sobra), backgroundColor:X.map(x => x.cor), borderRadius:4, barThickness:Math.min(26, 160 / X.length)}]},
+    options:{indexAxis:'y', plugins:{legend:{display:false}, title:{display:false}},
+      scales:{x:eixo({beginAtZero:true, ticks:{color:MUTED, font:fonte, maxTicksLimit:6, callback:v => BRL(v)}}), y:eixo({grid:{display:false}, ticks:{color:TXT, font:{...fonte, size:11.5, weight:'600'}}})}}}, 470, 230);
+  const nMax = Math.max(...X.map(x => x.R.rows.length));
+  const gAcum = grafico({type:'line',
+    data:{labels:Array.from({length:nMax}, (_, i) => (i+1) + 'º edital'), datasets:[
+      ...X.map(x => ({label:x.c.nome, data:Array.from({length:nMax}, (_, i) => x.R.rows[i] ? x.R.rows[i].acum : null), borderColor:x.cor, backgroundColor:x.cor, pointRadius:3.5, borderWidth:2.2, tension:.2})),
+      ...X.map(x => ({label:'custo', data:Array(nMax).fill(x.R.custo), borderColor:x.cor, borderDash:[5,4], borderWidth:1.2, pointRadius:0}))]},
+    options:{plugins:{legend:{...legenda, labels:{...legenda.labels, filter:i => i.text !== 'custo'}}},
+      scales:{x:eixo({grid:{display:false}}), y:eixo({ticks:{color:MUTED, font:fonte, callback:v => BRL(v)}})}}}, 470, 230);
+  const gPacotes = grafico({type:'bar',
+    data:{labels:X.map(x => x.c.nome), datasets:pk.map(p => ({label:p.nome, data:X.map(x => x.vendPk[p.nome]), backgroundColor:COR_PAC[pacClass(p.nome)] || '#3d63f0', stack:'v', borderRadius:3, maxBarThickness:46}))},
+    options:{plugins:{legend:legenda}, scales:{x:eixo({stacked:true, grid:{display:false}}), y:eixo({stacked:true, beginAtZero:true, ticks:{color:MUTED, font:fonte, precision:0}})}}}, 470, 215);
+  const gPreco = grafico({type:'bar',
+    data:{labels:pk.map(p => p.nome), datasets:[
+      ...X.map(x => ({label:x.c.nome, data:pk.map(p => x.vendPk[p.nome] ? x.recPk[p.nome]/x.vendPk[p.nome] : null), backgroundColor:x.cor, borderRadius:3, maxBarThickness:28})),
+      {type:'line', label:'Preço de tabela', data:pk.map(p => p.preco_tabela), borderColor:TXT, backgroundColor:TXT, borderDash:[4,4], borderWidth:1.2, pointStyle:'line', pointRadius:9, showLine:false}]},
+    options:{plugins:{legend:legenda}, scales:{x:eixo({grid:{display:false}}), y:eixo({beginAtZero:true, ticks:{color:MUTED, font:fonte, callback:v => BRL(v)}})}}}, 470, 215);
+
+  // ---------- página 1: resumo ----------
+  const card = x => `<div class="card ${x.c.escolhido ? 'esc' : ''}" style="--c:${x.cor}">
+    <div class="card-nome">${esc(x.c.nome)}</div>
+    <div class="card-tags">${x.c.escolhido ? '<span class="tag esc">★ Escolhido</span>' : ''}${x.c.rascunho ? '<span class="tag warn">Não salvo</span>' : ''}${x === top && X.length > 1 ? '<span class="tag top">Maior resultado</span>' : ''}</div>
+    <div class="card-rot">Resultado</div><div class="card-val ${x.R.sobra >= 0 ? 'pos' : 'neg'}">${BRL(x.R.sobra)}</div>
+    <table class="mini"><tr><td>Receita</td><td>${BRL(x.R.rec)}</td></tr><tr><td>Custo</td><td>${BRL(x.R.custo)}</td></tr>
+      <tr><td>Vendidos</td><td>${x.R.vendT} de ${x.R.totPl}</td></tr><tr><td>Margem média</td><td>${x.R.vendT ? BRL(x.R.sobra/x.R.vendT) : '–'}</td></tr>
+      <tr><td>Editais</td><td>${x.S.editais.length}</td></tr></table></div>`;
+  const destaque = X.length > 1
+    ? `Maior resultado: <b>${esc(top.c.nome)}</b>, ${BRL(top.R.sobra)}.` + (esc0 ? (top === esc0 ? ' É o cenário escolhido.' : ` O escolhido (<b>${esc(esc0.c.nome)}</b>) fica ${BRL(top.R.sobra - esc0.R.sobra)} abaixo.`) : ' Nenhum cenário está marcado como escolhido.')
+    : `Cenário <b>${esc(X[0].c.nome)}</b>: resultado de ${BRL(X[0].R.sobra)} com ${X[0].R.vendT} de ${X[0].R.totPl} estandes vendidos.`;
+  const notas = [];
+  if(X.some(x => x.c.rascunho)) notas.push('Inclui alterações ainda não salvas na planilha.');
+  notas.push(!D.incluirOutros ? 'O custo considera só o custo dos estandes vendidos (sem os outros gastos do evento).' : D.outros ? `O custo inclui o custo dos estandes vendidos e os outros gastos do evento (${BRL(D.outros)}).` : 'O custo considera o custo dos estandes vendidos. Ainda não há outros gastos do evento lançados.');
+
+  const pags = [];
+  pags.push(`<div class="pg">
+    <div class="destaque">${destaque}</div>
+    <div class="cards c${Math.min(X.length, 4)}">${X.map(card).join('')}</div>
+    <div class="row2">
+      <div class="box"><h3>Resultado de cada cenário</h3><img src="${gResultado}"></div>
+      <div class="box"><h3>Receita acumulada, edital a edital</h3><img src="${gAcum}"><p class="nota">Linha tracejada: custo total do cenário. Quando a receita passa dela, o custo está coberto.</p></div>
+    </div>
+    <p class="nota">${notas.join(' ')}</p></div>`);
+
+  // ---------- página 2: comparação detalhada ----------
+  const linhas = [
+    ['Receita projetada', x => x.R.rec, x => BRL(x.R.rec), 'max'],
+    ['Custo total', null, x => BRL(x.R.custo)],
+    ['Resultado', x => x.R.sobra, x => `<b>${BRL(x.R.sobra)}</b>`, 'max', true],
+    ['Resultado sobre a receita', x => x.R.rec ? x.R.sobra/x.R.rec : null, x => x.R.rec ? pctTxt(x.R.sobra, x.R.rec) : '–', 'max'],
+    ['Estandes vendidos', x => x.R.vendT, x => `${x.R.vendT} de ${x.R.totPl}`, 'max'],
+    ['Margem média por estande', x => x.R.vendT ? x.R.sobra/x.R.vendT : null, x => x.R.vendT ? BRL(x.R.sobra/x.R.vendT) : '–', 'max'],
+    ...pk.map(p => [`Preço médio ${p.nome}`, null, x => x.vendPk[p.nome] ? `${BRL(x.recPk[p.nome]/x.vendPk[p.nome])} <span class="m">(${x.vendPk[p.nome]})</span>` : '–']),
+    ['Receita no 1º edital', x => x.R.rec && x.R.rows.length ? x.R.rows[0].rec/x.R.rec : null, x => x.R.rows.length ? `${BRL(x.R.rows[0].rec)} <span class="m">${pctTxt(x.R.rows[0].rec, x.R.rec)}</span>` : '–', 'max'],
+    ['Custo coberto no', x => x.R.cobre >= 0 ? -x.R.cobre : null, x => x.R.cobre >= 0 ? esc(nomeEd(x.R.rows[x.R.cobre], x.R.cobre)) : 'Não cobre', 'max'],
+    ['Pior momento do caixa', x => x.temMes ? x.pior.ac : null, x => !x.temMes ? '<span class="m">sem datas</span>' : x.pior.m ? `${BRL(x.pior.ac)} <span class="m">${mesNome(x.pior.m)}</span>` : 'nunca negativo', 'max'],
+  ];
+  const melhor = (f, dir) => { if(!f || !dir || X.length < 2) return null; const v = X.map(f).filter(v => v != null); if(v.length < 2) return null;
+    const b = dir === 'max' ? Math.max(...v) : Math.min(...v); return v.every(q => q === b) ? null : b; };
+  const tab = `<table class="cmp"><thead><tr><th></th>${X.map(x => `<th><span class="dot" style="background:${x.cor}"></span>${x.c.escolhido ? '★ ' : ''}${esc(x.c.nome)}</th>`).join('')}</tr></thead>
+    <tbody>${linhas.map(([rot, f, txt, dir, forte]) => { const b = melhor(f, dir);
+      return `<tr class="${forte ? 'forte' : ''}"><td class="rot">${rot}</td>${X.map(x => { const v = f ? f(x) : null; return `<td class="${b != null && v === b ? 'best' : ''}">${txt(x)}</td>`; }).join('')}</tr>`; }).join('')}</tbody></table>`;
+  pags.push(`<div class="pg"><h2>Comparação detalhada</h2>
+    ${tab}<p class="nota" style="margin:4px 0 10px">Em verde, o melhor valor de cada linha. Entre parênteses, quantos estandes de cada pacote são vendidos.</p>
+    <div class="row2">
+      <div class="box"><h3>Estandes vendidos por pacote</h3><img src="${gPacotes}"></div>
+      <div class="box"><h3>Preço médio de venda por pacote</h3><img src="${gPreco}"><p class="nota">O traço marca o preço de tabela.</p></div>
+    </div></div>`);
+
+  // ---------- uma página por cenário ----------
+  X.forEach(x => {
+    const R = x.R, n = R.rows.length;
+    const gEst = grafico({type:'bar',
+      data:{labels:R.rows.map(nomeEd), datasets:[
+        {label:'Vendidos', data:R.rows.map(r => r.vendT), backgroundColor:x.cor, stack:'e', borderRadius:3, maxBarThickness:52},
+        {label:'Não vendidos (passam pro próximo)', data:R.rows.map(r => r.dispT - r.vendT), backgroundColor:'#f3c37a', stack:'e', borderRadius:3, maxBarThickness:52}]},
+      options:{plugins:{legend:legenda}, scales:{x:eixo({stacked:true, grid:{display:false}}), y:eixo({stacked:true, beginAtZero:true, ticks:{color:MUTED, font:fonte, precision:0}})}}}, x.temMes ? 310 : 470, 255);
+    const gRec = grafico({
+      data:{labels:R.rows.map(nomeEd), datasets:[
+        {type:'bar', label:'Receita do edital', data:R.rows.map(r => r.rec), backgroundColor:x.cor, borderRadius:3, maxBarThickness:52},
+        {type:'line', label:'Receita acumulada', data:R.rows.map(r => r.acum), borderColor:TXT, backgroundColor:TXT, pointRadius:3, borderWidth:1.8},
+        {type:'line', label:'Custo total', data:R.rows.map(r => r.custo), borderColor:'#e5485a', borderDash:[5,4], pointRadius:0, borderWidth:1.5}]},
+      options:{plugins:{legend:legenda}, scales:{x:eixo({grid:{display:false}}), y:eixo({beginAtZero:true, ticks:{color:MUTED, font:fonte, callback:v => BRL(v)}})}}}, x.temMes ? 310 : 470, 255);
+    let gMes = '';
+    if(x.temMes){ const L = x.M.lin;
+      gMes = grafico({data:{labels:L.map(q => mesNome(q.m)), datasets:[
+        {type:'bar', label:'Entradas', data:L.map(q => q.e), backgroundColor:'#00a88c', borderRadius:3},
+        {type:'bar', label:'Custos', data:L.map(q => -q.c), backgroundColor:'#e5485a', borderRadius:3},
+        {type:'line', label:'Saldo acumulado', data:L.map(q => q.ac), borderColor:'#c99400', backgroundColor:'#c99400', pointRadius:2.5, borderWidth:1.8}]},
+        options:{plugins:{legend:legenda}, scales:{x:eixo({grid:{display:false}}), y:eixo({ticks:{color:MUTED, font:fonte, callback:v => BRL(v)}})}}}, 310, 255); }
+    const kpis = [['Receita', BRL(R.rec)], ['Custo', BRL(R.custo)], ['Resultado', BRL(R.sobra), R.sobra >= 0 ? 'pos' : 'neg'],
+      ['Vendidos', `${R.vendT} de ${R.totPl}`], ['Margem média', R.vendT ? BRL(R.sobra/R.vendT) : '–'],
+      ['Custo coberto no', R.cobre >= 0 ? esc(nomeEd(R.rows[R.cobre], R.cobre)) : 'Não cobre']];
+    const cabPk = pk.map(p => `<th colspan="2" class="pk"><span class="pill ${pacClass(p.nome)}">${esc(p.nome)}</span></th>`).join('');
+    const subPk = pk.map(() => '<th>Libera · vende</th><th>Preço</th>').join('');
+    const linhasEd = R.rows.map((r, i) => `<tr><td class="rot">${esc(nomeEd(r, i))}${r.L.abre || r.L.fecha ? `<br><span class="m">${dt(r.L.abre) || '?'} a ${dt(r.L.fecha) || '?'}</span>` : ''}</td>
+      ${pk.map(p => { const k = p.nome, v = r.L.pk[k] || {reaj:0}; const ant = r.disp[k] - r.libEf[k];
+        return `<td>${r.libEf[k]}${ant ? `<span class="m">+${ant}</span>` : ''} · <b>${r.vend[k]}</b></td><td>${BRL(r.preco[k])}${v.reaj ? `<span class="m"> ${v.reaj > 0 ? '+' : '−'}${BRL(Math.abs(v.reaj))}</span>` : ''}</td>`; }).join('')}
+      <td>${BRL(r.rec)}</td><td>${BRL(r.acum)}</td></tr>`).join('');
+    const av = [];
+    const lista = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1] : a[0];
+    const sob = [], falt = [], ext = [];
+    pk.forEach(p => { const k = p.nome, falta = R.tot[k] - R.lib[k], extra = R.libPed[k] - R.lib[k];
+      if(R.sob[k]) sob.push(`${R.sob[k]} ${k}`); if(falta > 0) falt.push(`${falta} ${k}`); if(extra > 0) ext.push(`${extra} ${k}`); });
+    if(sob.length) av.push(`Sobram sem vender: ${lista(sob)}.`);
+    if(falt.length) av.push(`Faltam liberar: ${lista(falt)}.`);
+    if(ext.length) av.push(`Liberados a mais do que existe (ignorados na conta): ${lista(ext)}.`);
+    if(!x.temMes) av.push('Os editais não têm data: o caixa mês a mês não aparece.');
+    pags.push(`<div class="pg">
+      <div class="cen-tit" style="--c:${x.cor}"><span class="dot big" style="background:${x.cor}"></span><h2>${esc(x.c.nome)}</h2>
+        ${x.c.escolhido ? '<span class="tag esc">★ Escolhido</span>' : ''}${x.c.rascunho ? '<span class="tag warn">Não salvo</span>' : ''}
+        <span class="m">${x.c.autor ? 'Criado por ' + esc(x.c.autor) : ''}</span></div>
+      <div class="kpis">${kpis.map(([a, b, c]) => `<div><span>${a}</span><b class="${c || ''}">${b}</b></div>`).join('')}</div>
+      <table class="ed"><thead><tr><th rowspan="2">Edital</th>${cabPk}<th rowspan="2">Receita</th><th rowspan="2">Acumulado</th></tr><tr>${subPk}</tr></thead><tbody>${linhasEd}</tbody></table>
+      <p class="nota" style="margin:3px 0 8px">“Libera · vende”: estandes abertos no edital (+ os que sobraram do anterior) e quantos devem ser vendidos. O preço já tem o reajuste somado.</p>
+      <div class="${x.temMes ? 'row3' : 'row2'}">
+        <div class="box"><h3>Estandes em cada edital</h3><img src="${gEst}"></div>
+        <div class="box"><h3>Receita × custo</h3><img src="${gRec}"></div>
+        ${gMes ? `<div class="box"><h3>Caixa mês a mês</h3><img src="${gMes}"></div>` : ''}
+      </div>
+      ${av.length ? `<p class="nota">${av.join(' ')}</p>` : ''}</div>`);
+  });
+
+  const total = pags.length;
+  const corpo = pags.map((h, i) => h.replace(/<\/div>$/, `<div class="rodape"><span>Feira de Mercado 2027 · Comparação de cenários de editais · ${quando}${quem ? ' · ' + esc(quem) : ''}</span><span>${i + 1} de ${total}</span></div></div>`))
+    .map((h, i) => i === 0 ? h.replace('<div class="pg">', `<div class="pg"><div class="capa"><img class="logo" src="${window.LOGO_M_DATA || ''}" alt=""><div><h1>Comparação de cenários de editais</h1><div class="m">Feira de Mercado 2027 · ${X.length} ${X.length === 1 ? 'cenário' : 'cenários'} · gerado em ${quando}${quem ? ' por ' + esc(quem) : ''}</div></div></div>`) : h).join('');
+  const titulo = `Cenarios-editais-Feira-2027-${z(agora.getDate())}-${z(agora.getMonth()+1)}-${agora.getFullYear()}`;
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>${titulo}</title><style>${CSS}</style></head><body>${corpo}</body></html>`;
+  } finally { Chart.defaults.color = '#8a97b8'; }
+};
+
+const CSS = `
+@page{size:A4 landscape;margin:11mm 12mm}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Inter','Segoe UI',Arial,sans-serif;color:${TXT};font-size:9.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact;background:#fff}
+.pg{height:187mm;position:relative;page-break-after:always;break-after:page;overflow:hidden;padding-bottom:7mm}
+.pg:last-child{page-break-after:auto;break-after:auto}
+h1{font-size:17pt;margin:0;letter-spacing:-.01em} h2{font-size:13pt;margin:0 0 3mm} h3{font-size:9.5pt;margin:0 0 2mm;color:${TXT}}
+.m{color:${MUTED};font-size:8pt;font-weight:400}
+.capa{display:flex;align-items:center;gap:4mm;border-bottom:2px solid ${TXT};padding-bottom:3mm;margin-bottom:4mm}
+.logo{width:12mm;height:12mm;object-fit:contain;background:#131c3d;border-radius:3mm;padding:1.2mm}
+.destaque{background:#eef2ff;border-left:3px solid #3d63f0;padding:2.5mm 4mm;border-radius:1.5mm;margin-bottom:4mm;font-size:10pt}
+.cards{display:grid;gap:3mm;margin-bottom:4mm;grid-template-columns:repeat(4,1fr)}
+.cards.c1{grid-template-columns:repeat(2,1fr)} .cards.c2{grid-template-columns:repeat(2,1fr)} .cards.c3{grid-template-columns:repeat(3,1fr)}
+.card{border:1px solid #dfe3ec;border-top:3px solid var(--c);border-radius:2mm;padding:2.5mm 3.5mm}
+.card.esc{background:#fffaf0}
+.card-nome{font-weight:700;font-size:10.5pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card-tags{min-height:4.5mm;margin:1mm 0}
+.tag{display:inline-block;font-size:7pt;font-weight:700;padding:.4mm 2mm;border-radius:9mm;margin-right:1.5mm;vertical-align:middle}
+.tag.esc{background:#fff0c2;color:#8a6200} .tag.warn{background:#ffe5d0;color:#a44c00} .tag.top{background:#d9f7ef;color:#00795f}
+.card-rot{font-size:7.5pt;color:${MUTED};text-transform:uppercase;letter-spacing:.05em}
+.card-val{font-size:15pt;font-weight:800;margin-bottom:1.5mm} .pos{color:#00866d} .neg{color:#d0313f}
+table{border-collapse:collapse;width:100%}
+.mini td{padding:.5mm 0;font-size:8.5pt;border-top:1px solid #eef0f5} .mini td:last-child{text-align:right;font-weight:600}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:4mm} .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4mm}
+.box{border:1px solid #e3e6ee;border-radius:2mm;padding:2.5mm 3mm}
+.box img{width:100%;display:block}
+.nota{font-size:7.5pt;color:${MUTED};margin:2mm 0 0;line-height:1.4}
+table.cmp th,table.cmp td{padding:1.3mm 2.5mm;text-align:right;border-bottom:1px solid #eceef4;font-size:8.8pt;white-space:nowrap}
+table.cmp th{font-size:9pt;border-bottom:1.5px solid ${TXT}} table.cmp th:first-child,table.cmp td.rot{text-align:left;color:${MUTED}}
+table.cmp td.best{background:#e3f8f1;color:#00795f;font-weight:600}
+table.cmp tr.forte td{font-size:10pt;border-top:1px solid #cfd4de;border-bottom:1px solid #cfd4de}
+.dot{display:inline-block;width:2.4mm;height:2.4mm;border-radius:50%;margin-right:1.5mm;vertical-align:middle} .dot.big{width:3.5mm;height:3.5mm}
+.cen-tit{display:flex;align-items:center;gap:2.5mm;border-bottom:2px solid var(--c);padding-bottom:2mm;margin-bottom:3mm} .cen-tit h2{margin:0}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:2.5mm;margin-bottom:3mm}
+.kpis div{border:1px solid #e3e6ee;border-radius:1.5mm;padding:1.8mm 2.5mm} .kpis span{display:block;font-size:7.3pt;color:${MUTED};text-transform:uppercase;letter-spacing:.04em} .kpis b{font-size:11pt}
+table.ed th,table.ed td{padding:1.2mm 2mm;border-bottom:1px solid #eceef4;font-size:8.5pt;text-align:right;white-space:nowrap}
+table.ed thead th{font-size:7.5pt;color:${MUTED};font-weight:600;text-align:right} table.ed th.pk{text-align:center;border-bottom:0}
+table.ed td.rot,table.ed th:first-child{text-align:left} table.ed td.rot{font-weight:600}
+.pill{display:inline-block;padding:.3mm 2.5mm;border-radius:9mm;font-size:7.5pt;font-weight:700;color:#fff}
+.pill.bronze{background:${COR_PAC.bronze}} .pill.prata{background:${COR_PAC.prata}} .pill.ouro{background:${COR_PAC.ouro}}
+.rodape{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;font-size:7pt;color:${MUTED};border-top:1px solid #e3e6ee;padding-top:1.5mm}
+@media screen{body{background:#e9ecf2;padding:8mm 0}.pg{width:273mm;margin:0 auto 8mm;background:#fff;padding:8mm 10mm 14mm;height:auto;min-height:187mm;box-shadow:0 2px 12px rgba(0,0,0,.12)} .rodape{left:10mm;right:10mm;bottom:5mm}}
+`;
+
+window.exportarPdfCenarios = function(){
+  const msg = document.getElementById('cmp-pdf-msg');
+  const html = window.gerarHtmlRelatorio();
+  if(!html){ if(msg) msg.innerHTML = '<span class="neg">Marque pelo menos um cenário para exportar.</span>'; return; }
+  const w = window.open('', '_blank');
+  if(!w){ if(msg) msg.innerHTML = '<span class="neg">O navegador bloqueou a janela do PDF. Permita pop-ups para este site e tente de novo.</span>'; return; }
+  w.document.open(); w.document.write(html); w.document.close();
+  const imprimir = () => setTimeout(() => { w.focus(); w.print(); }, 300);
+  if(w.document.readyState === 'complete') imprimir(); else w.addEventListener('load', imprimir);
+  if(msg) msg.innerHTML = '<span class="ok-txt">Abrimos o relatório numa aba nova. Na janela de impressão, escolha <b>Salvar como PDF</b>.</span>';
 };
 })();

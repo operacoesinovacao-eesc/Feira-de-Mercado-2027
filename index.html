@@ -235,9 +235,13 @@ window.BANNER_EJS_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABc
   .cmp-chip{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:5px 12px 5px 8px;font-size:12.5px;cursor:pointer}
   .cmp-cor{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
   .cmp-check{font-size:12.5px;display:flex;align-items:center;gap:8px}
-  .cmp-tbl th[scope=row]{text-align:left;color:var(--muted);font-weight:500;white-space:nowrap}
-  .cmp-tbl thead th.cmp-col{text-transform:none;letter-spacing:0;font-size:13px;color:var(--text);vertical-align:bottom;min-width:150px;white-space:normal;line-height:1.5}
-  .cmp-tbl td{vertical-align:top;line-height:1.4}
+  table.cmp-tbl{width:auto}
+  .cmp-panel{width:fit-content;max-width:100%}
+  .cmp-wrap{max-width:100%}
+  .cmp-tbl th[scope=row]{text-align:left;color:var(--muted);font-weight:500;white-space:nowrap;position:static;width:1%}
+  .cmp-tbl thead th.cmp-col{width:200px;max-width:240px;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text);vertical-align:bottom;min-width:150px;white-space:normal;line-height:1.5}
+  .cmp-tbl td{vertical-align:top;line-height:1.4;min-width:170px;max-width:240px;white-space:normal}
+  .cmp-autor{display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
   .cmp-tbl td.cmp-melhor{background:rgba(0,217,181,.10);color:var(--ok)}
   .cmp-tbl tr.cmp-forte td,.cmp-tbl tr.cmp-forte th{font-size:14.5px;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
   .cmp-abrir{margin-top:6px;padding:3px 10px}
@@ -1201,7 +1205,7 @@ async function buscarNoSheets(){
       const cn = String(editaisCells['H'+r] ?? '').trim() || 'Cenário 1';
       let c = cenarios.find(x => x.nome === cn);
       if(!c){ c = {nome:cn, autor:'', escolhido:false, atualizado:'', editais:[]}; cenarios.push(c); }
-      if(editaisCells['I'+r]) c.autor = String(editaisCells['I'+r]).trim();
+      { const a = String(editaisCells['I'+r] ?? '').trim(); if(a.includes('@') && a.length <= 80 && !/\s/.test(a)) c.autor = a; } // só aceita email
       if(/^(sim|x|true|1|★)$/i.test(String(editaisCells['J'+r] ?? '').trim())) c.escolhido = true;
       if(editaisCells['K'+r]) c.atualizado = String(editaisCells['K'+r]).trim();
       const n = String(nome).trim();

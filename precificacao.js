@@ -321,7 +321,7 @@ function comparar(){
   const esc0 = X.find(x => x.c.escolhido);
   // linhas da tabela: [rótulo, valor numérico p/ destacar, texto, melhor ('max'|'min'|null), nota]
   const linhas = [
-    ['Criado por', null, x => esc(x.c.autor || '–')],
+    ['Criado por', null, x => x.c.autor ? `<span class="cmp-autor" title="${esc(x.c.autor)}">${esc(x.c.autor.split('@')[0])}</span>` : '<span class="muted">–</span>'],
     ['Editais', null, x => String(x.S.editais.length)],
     ['Receita projetada', x => x.R.rec, x => BRL(x.R.rec), 'max'],
     ['Custo total', null, x => BRL(x.R.custo)],
@@ -346,7 +346,7 @@ function comparar(){
       return `<td class="num mono ${b != null && v === b ? 'cmp-melhor' : ''}">${txt(x)}</td>`; }).join('')}</tr>`; }).join('');
   const top = X.length > 1 ? [...X].sort((a, b) => b.R.sobra - a.R.sobra)[0] : null;
   box.innerHTML = `${top ? `<div class="sim-explica" style="margin-bottom:14px">Maior resultado: <b>${esc(top.c.nome)}</b> (${BRL(top.R.sobra)})${esc0 && top !== esc0 ? `, ${BRL(top.R.sobra - esc0.R.sobra)} a mais que o cenário escolhido (${esc(esc0.c.nome)})` : esc0 && top === esc0 ? ', que é o cenário escolhido' : ''}. Em verde, o melhor valor de cada linha.</div>` : ''}
-    <div class="panel"><div class="tbl-wrap"><table class="tbl-auto cmp-tbl"><thead><tr><th></th>${cab}</tr></thead><tbody>${corpo}</tbody></table></div></div>
+    <div class="panel cmp-panel"><div class="tbl-wrap cmp-wrap"><table class="tbl-auto cmp-tbl"><thead><tr><th></th>${cab}</tr></thead><tbody>${corpo}</tbody></table></div></div>
     <div class="grid two" style="margin-top:16px">
       <div class="panel"><h3>Receita acumulada, edital a edital</h3><div class="chart-wrap"><canvas id="chart-cmp-acum"></canvas></div><p class="cover-note">A linha tracejada é o custo total de cada cenário. Quando a receita passa dela, o custo está coberto.</p></div>
       <div class="panel"><h3>Estandes vendidos por pacote</h3><div class="chart-wrap"><canvas id="chart-cmp-pac"></canvas></div></div>

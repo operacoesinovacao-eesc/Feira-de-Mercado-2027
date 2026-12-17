@@ -765,7 +765,9 @@ aplicarLogos();
 // público: cada pessoa lê e grava com a própria conta.
 // ============================================================
 const ESCOPOS = 'openid email profile https://www.googleapis.com/auth/spreadsheets';
-let tokenClient = null, tokenPendente = null;
+let tokenClient = null, tokenPendente = null, pedirConsentimento = false;
+const ESCOPO_PLANILHA = 'https://www.googleapis.com/auth/spreadsheets';
+const MSG_ESCOPO = 'Na tela do Google, a permissão para <b>ver e editar as planilhas</b> ficou desmarcada, e sem ela a dashboard não consegue ler os dados. Clique em <b>Entrar com Google</b> de novo e, na lista de permissões, marque essa caixa (ou “Selecionar tudo”) antes de continuar.';
 function emailsLiberados(){ return (CFG.ALLOWED_EMAILS || []).map(x=>String(x).trim().toLowerCase()).filter(Boolean); }
 function dominios(){ const d = CFG.ALLOWED_DOMAIN; return (Array.isArray(d) ? d : String(d||'').split(',')).map(x=>x.trim().toLowerCase()).filter(Boolean); }
 function emailLiberado(email){ const e = String(email||'').toLowerCase(); return dominios().includes(e.split('@')[1] || '') || emailsLiberados().includes(e); }
@@ -782,6 +784,10 @@ function initGoogleSignIn(){
     client_id: CFG.OAUTH_CLIENT_ID, scope: ESCOPOS, hint: user.email || undefined,
     callback: r => { const p = tokenPendente; tokenPendente = null;
       if(r.error){ p && p.falha(new Error(r.error_description || 'O Google não liberou o acesso.')); return; }
+      // a pessoa pode desmarcar a permissão das planilhas na tela do Google
+      if(!google.accounts.oauth2.hasGrantedAllScopes(r, ESCOPO_PLANILHA)){
+        pedirConsentimento = true; const e = new Error('escopo'); e.escopo = true; p && p.falha(e); return; }
+      pedirConsentimento = false;
       sessionStorage.setItem('feira_token', JSON.stringify({token:r.access_token, exp:Date.now() + (r.expires_in || 3600) * 1000}));
       p && p.ok(r.access_token); },
     error_callback: e => { const p = tokenPendente; tokenPendente = null;
@@ -794,7 +800,7 @@ function initGoogleSignIn(){
 window.obterToken = function(){
   const t = tokenSalvo(); if(t) return Promise.resolve(t);
   if(!tokenClient) return Promise.reject(new Error('O login do Google ainda não carregou. Recarregue a página.'));
-  return new Promise((ok, falha) => { tokenPendente = {ok, falha}; tokenClient.requestAccessToken({prompt: ''}); });
+  return new Promise((ok, falha) => { tokenPendente = {ok, falha}; tokenClient.requestAccessToken({prompt: pedirConsentimento ? 'consent' : ''}); });
 };
 async function entrarComGoogle(){
   el('#auth-error').textContent = '';
@@ -811,7 +817,7 @@ async function entrarComGoogle(){
     const user = {email:u.email, name:u.name, picture:u.picture};
     sessionStorage.setItem('feira_user', JSON.stringify(user));
     entrarNoApp(user);
-  } catch(e){ el('#auth-error').textContent = e.message; }
+  } catch(e){ if(e.escopo) el('#auth-error').innerHTML = MSG_ESCOPO; else el('#auth-error').textContent = e.message; }
 }
 function usarModoOffline(){
   sessionStorage.setItem('feira_user', JSON.stringify({email:'offline@local',name:'Modo offline',picture:''}));
@@ -997,6 +1003,8 @@ async function fetchGvizSheet(sheetName, faixa = 'A1:Z500'){
   if(!r.ok){
     const j = await r.json().catch(() => ({})), m = (j.error && j.error.message) || '';
     if(r.status === 401){ sessionStorage.removeItem('feira_token'); throw new Error('Sua sessão do Google expirou. Clique em “Atualizar dados” para entrar de novo.'); }
+    if(r.status === 403 && /scope/i.test(m + JSON.stringify(j))){ sessionStorage.removeItem('feira_token'); pedirConsentimento = true;
+      throw new Error('Faltou dar à dashboard a permissão de ver e editar as planilhas do Google. Clique em “Sair”, entre de novo e, na tela do Google, marque a caixa das planilhas (ou “Selecionar tudo”).'); }
     if(r.status === 403) throw new Error('Sua conta não tem acesso à planilha. Peça para compartilharem a planilha com o seu email.');
     if(r.status === 404) throw new Error('Planilha não encontrada. Confira o SHEET_ID no config.js.');
     if(r.status === 400 && /parse range/i.test(m)) throw new Error(`A aba "${sheetName}" não existe na planilha.`);

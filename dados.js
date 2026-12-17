@@ -24,7 +24,9 @@ async function api(caminho, opt={}){
     {...opt, headers:{'Authorization':'Bearer ' + t, 'Content-Type':'application/json'}});
   const j = await r.json().catch(() => ({}));
   if(!r.ok){
-    if(r.status === 403) throw new Error('Sua conta não tem permissão de edição na planilha. Peça acesso de Editor.');
+    if(r.status === 403){ const tx = JSON.stringify(j);
+      if(/scope/i.test(tx)){ sessionStorage.removeItem('feira_token'); throw new Error('Faltou dar à dashboard a permissão de ver e editar as planilhas do Google. Clique em “Sair”, entre de novo e marque a caixa das planilhas.'); }
+      throw new Error('Sua conta não tem permissão de edição na planilha. Peça acesso de Editor.'); }
     if(r.status === 401){ sessionStorage.removeItem('feira_token'); throw new Error('A sessão do Google expirou. Clique de novo para entrar.'); }
     throw new Error((j.error && j.error.message) || ('Erro do Google Sheets (HTTP ' + r.status + ')'));
   }
